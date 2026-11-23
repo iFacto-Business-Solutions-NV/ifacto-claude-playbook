@@ -6,7 +6,7 @@
 //
 // Usage:  node translation-review.mjs snapshot     --project <App> [--base <merge-base .g.xlf>] [--full] [--work <dir>] [--g <file>] [--packages <dir>] [--langs nl-BE,fr-BE] [--add-lang es-ES] [--commit <label>] [--separate-variants] [--force]
 //         node translation-review.mjs terms        --work <dir> [--top 120]
-//         node translation-review.mjs export       --work <dir> --round terms|texts [--out <file.xlsx>]
+//         node translation-review.mjs export       --work <dir> [--work <dir> ...] --round terms|texts [--out <file.xlsx>]
 //         node translation-review.mjs import-terms --work <dir> --xlsx <file> [--project <App>]
 //         node translation-review.mjs chunk        --work <dir> [--size 270] [--scope all|open] [--force]
 //         node translation-review.mjs tm           --work <dir> [--lang nl-BE] "<phrase>" ["<phrase>" ...]
@@ -44,7 +44,7 @@ const BASE_COPY = 'base.g.xlf'; // the feature mode's base, kept in the work fol
 const USAGE = `Usage:
   node translation-review.mjs snapshot     --project <App> [--base <merge-base .g.xlf>] [--full] [--work <dir>] [--g <file>] [--packages <dir>] [--langs nl-BE,fr-BE] [--add-lang es-ES] [--commit <label>] [--separate-variants] [--force]
   node translation-review.mjs terms        --work <dir> [--top 120]
-  node translation-review.mjs export       --work <dir> --round terms|texts [--out <file.xlsx>]
+  node translation-review.mjs export       --work <dir> [--work <dir> ...] --round terms|texts [--out <file.xlsx>]
   node translation-review.mjs import-terms --work <dir> --xlsx <file> [--project <App>]
   node translation-review.mjs chunk        --work <dir> [--size 270] [--scope all|open] [--force]
   node translation-review.mjs tm           --work <dir> [--lang <code>] "<phrase>" ...
@@ -61,6 +61,7 @@ export class UsageError extends Error {}
  * ------------------------------------------------------------------ */
 
 const FLAGS = new Set(['dry-run', 'force', 'allow-drop', 'full', 'separate-variants']);
+const REPEATABLE = new Set(['work']); // export: one workbook over the work folders of several apps
 
 export function parseArgs(argv) {
     const [command, ...rest] = argv;
@@ -72,7 +73,10 @@ export function parseArgs(argv) {
         if (FLAGS.has(key)) { opts[key] = true; continue; }
         const value = rest[i + 1];
         if (value === undefined || value.startsWith('--')) { throw new UsageError(`--${key} needs a value`); }
-        opts[key] = value;
+        if (opts[key] !== undefined && REPEATABLE.has(key) && command !== 'export') {
+            throw new UsageError(`only export takes more than one --${key}: every other command runs per app`);
+        }
+        opts[key] = REPEATABLE.has(key) && opts[key] !== undefined ? [].concat(opts[key], value) : value;
         i++;
     }
     return { command, opts };
@@ -115,6 +119,7 @@ export function projectFiles(project, gOverride) {
 const langOfFile = (path, parsed) => normLang(parsed.targetLanguage ?? /\.([A-Za-z]{2,3}-[A-Za-z]{2,4})\.xlf$/i.exec(path)?.[1] ?? 'xx');
 
 function loadWork(opts, { review = false } = {}) {
+    if (Array.isArray(opts.work)) { throw new UsageError('only export takes more than one --work: every other command runs per app'); }
     const dir = resolve(need(opts, 'work'));
     const snapPath = join(dir, 'snapshot.json');
     if (!existsSync(snapPath)) { throw new UsageError(`${dir} holds no snapshot — run snapshot first`); }
@@ -671,34 +676,101 @@ const VARIANTS_LINE = {
     en: (labels) => `Variants of the same language are grouped (${labels}): the text you choose is used for each of those languages.`,
 };
 
-/** The explanation sheet; with variants of a language in the round, each language block says they are grouped. */
-const uitlegSheet = (round, tabs = []) => {
+const APPS_LINE = {
+    nl: (names) => `Dit bestand bevat de teksten van ${names.length} apps (${names.join(', ')}): de kolom App zegt bij welke app een rij hoort.`,
+    fr: (names) => `Ce fichier contient les textes de ${names.length} applications (${names.join(', ')}) : la colonne App indique à quelle application une ligne appartient.`,
+    en: (names) => `This file holds the texts of ${names.length} apps (${names.join(', ')}): the App column says which app a row belongs to.`,
+};
+
+/** The explanation sheet; each language block says when variants are grouped and when the file holds several apps. */
+const uitlegSheet = (round, tabs = [], apps = []) => {
     const labels = tabs.filter((t) => t.langs.length > 1).map((t) => t.label).join('; ');
     return {
         name: 'Uitleg',
         columns: [{ width: 130, style: STYLE.text }],
-        rows: UITLEG[round].flatMap(([text, style, variants]) => [
+        rows: UITLEG[round].flatMap(([text, style, lang]) => [
             [{ v: text, s: style ?? STYLE.text }],
-            ...(variants && labels ? [[{ v: VARIANTS_LINE[variants](labels), s: STYLE.text }]] : []),
+            ...(lang && apps.length > 1 ? [[{ v: APPS_LINE[lang](apps), s: STYLE.text }]] : []),
+            ...(lang && labels ? [[{ v: VARIANTS_LINE[lang](labels), s: STYLE.text }]] : []),
         ]),
     };
 };
 
-const metaSheet = (work, round) => ({
+/** The separator of the app names in `_meta` and in the App column of the terms. */
+const APP_SEP = '; ';
+const appsOf = (cell) => cellText(cell).split(APP_SEP.trim()).map((s) => s.trim()).filter(Boolean);
+
+const metaSheet = (works, round, tabs) => ({
     name: '_meta',
     hidden: true,
     columns: [{ width: 14 }, { width: 40 }],
     rows: [
         ['schema', String(SCHEMA)],
         ['round', round],
-        ['app', work.snapshot.app.name],
-        ['snapshot', work.snapshot.commit ?? ''],
-        ['scope', work.snapshot.feature ? 'feature' : 'full'],
+        ['app', works.map((w) => w.snapshot.app.name).join(APP_SEP)],
+        ['snapshot', works.map((w) => w.snapshot.commit ?? '').join(APP_SEP)],
+        ['scope', works[0].snapshot.feature ? 'feature' : 'full'],
         ['created', today()],
-        ['languages', work.langs.join(',')],
-        ['tabs', tabsOf(work).map((t) => t.label).join('; ')],
+        ['languages', [...new Set(works.flatMap((w) => w.langs))].join(',')],
+        ['tabs', tabs.map((t) => t.label).join('; ')],
     ],
 });
+
+const sameLangs = (a, b) => [...a].sort().join(',') === [...b].sort().join(',');
+/** The tab of a work folder for a workbook tab: the same languages, whatever its lead. */
+const ownTab = (work, tab) => tabsOf(work).find((t) => sameLangs(t.langs, tab.langs)) ?? null;
+
+/**
+ * The tabs of a workbook over several apps: the union of the apps' tabs. An app adds rows only to the tabs of its own
+ * languages. Two tabs that share a language but not all (nl-BE in one app, nl-BE + nl-NL in another) would give that
+ * language two tabs, so they are refused.
+ */
+function unionTabs(works) {
+    const tabs = [];
+    for (const work of works) {
+        for (const tab of tabsOf(work)) {
+            if (tabs.some((t) => sameLangs(t.langs, tab.langs))) { continue; }
+            const clash = tabs.find((t) => t.langs.some((l) => tab.langs.includes(l)));
+            if (clash) {
+                throw new UsageError(`the apps group ${tab.langs.find((l) => clash.langs.includes(l))} differently ("${clash.label}" and "${tab.label}" in ${work.snapshot.app.name}) — snapshot every app with --separate-variants, so each language has its own tab`);
+            }
+            tabs.push(tab);
+        }
+    }
+    return tabs;
+}
+
+/** The work folders of one export: one per app, from one commit, with the same scope. */
+function loadWorks(opts, round) {
+    const works = [].concat(need(opts, 'work')).map((dir) => loadWork({ work: dir }, { review: round === 'texts' }));
+    for (const work of works) {
+        if (work.review && work.review.snapshot !== work.snapshot.created) {
+            throw new UsageError(`${work.dir}: review.json belongs to another snapshot of this folder — run chunk, the review and merge again`);
+        }
+    }
+    if (works.length < 2) { return works; }
+    const names = works.map((w) => w.snapshot.app.name);
+    const twice = names.filter((n, i) => names.indexOf(n) !== i);
+    if (twice.length) { throw new UsageError(`two work folders of the same app (${[...new Set(twice)].join(', ')}) — one work folder per app`); }
+    // The apps of one customer repo are snapshotted from one checkout: a commit that differs is another repo (another
+    // customer's folder next to it in Downloads) or a checkout that moved between the snapshots.
+    const commits = works.map((w) => w.snapshot.commit);
+    if (commits.every(Boolean) && new Set(commits).size > 1) {
+        throw new UsageError(`the work folders come from different commits (${works.map((w) => `${w.snapshot.app.name}: ${w.snapshot.commit}`).join(', ')}) — snapshot every app of the repo from the same checkout`);
+    }
+    if (works.some((w) => Boolean(w.snapshot.feature) !== Boolean(works[0].snapshot.feature))) {
+        throw new UsageError('a feature round and a full round cannot share a workbook');
+    }
+    return works;
+}
+
+/** The longest common dash-separated prefix of the app slugs: "acme-be" and "acme-nl" make "acme". */
+const sharedSlug = (works) => {
+    const parts = works.map((w) => slug(w.snapshot.app.name).split('-'));
+    const common = [];
+    for (let i = 0; parts.every((p) => i < p.length && p[i] === parts[0][i]); i++) { common.push(parts[0][i]); }
+    return common.join('-') || parts.map((p) => p.join('-')).join('-');
+};
 
 /** The text a unit ends with in a language: the current translation when ok, else the proposal. */
 const finalFor = (unit, lang, d) => (d.v === 'ok' ? unit.langs[lang].cur : d.p);
@@ -708,75 +780,125 @@ const verdictStyle = (v) => STYLE[v] ?? STYLE.text;
 export function commandExport(opts) {
     const round = need(opts, 'round');
     if (!['terms', 'texts'].includes(round)) { throw new UsageError('--round is terms or texts'); }
-    const work = loadWork(opts, { review: round === 'texts' });
-    if (work.review && work.review.snapshot !== work.snapshot.created) {
-        throw new UsageError('review.json belongs to another snapshot of this folder — run chunk, the review and merge again');
+    // One workbook per round, also when the round covers several apps: each app keeps its own work folder, and the
+    // workbook gets an App column so every import takes only its own rows.
+    const works = loadWorks(opts, round);
+    const multi = works.length > 1;
+    const appCol = (name) => (multi ? [name] : []);
+    const appHead = multi ? ['App'] : [];
+    const appWidth = multi ? [{ width: 16 }] : [];
+    for (const work of works) {
+        work.glossary = loadGlossary(work.dir);
+        if (round === 'terms' && !work.glossary) { throw new UsageError(`${work.dir} holds no glossary.json — run terms first`); }
+        work.reference = loadReference(work.dir);
     }
-    const glossary = loadGlossary(work.dir);
-    if (round === 'terms' && !glossary) { throw new UsageError(`${work.dir} holds no glossary.json — run terms first`); }
-    const reference = loadReference(work.dir);
-    const langs = work.langs;
-    // One tab (and one Definitief) per language, or per group of variants: the customer decides a text once.
-    const tabs = tabsOf(work);
-    const sheets = [uitlegSheet(round, tabs)];
+    // One tab (and one Definitief) per language, or per group of variants: the customer decides a text once. Over
+    // several apps: the union of their tabs, each app in the tabs of its own languages.
+    const tabs = multi ? unionTabs(works) : tabsOf(works[0]);
+    const sheets = [uitlegSheet(round, tabs, works.map((w) => w.snapshot.app.name))];
 
-    const countOf = (term) => {
+    const countOf = (work, term) => {
         const re = termRegex(term);
         return work.units.filter((u) => re.test(u.src)).length;
     };
+    /** A term's text in a workbook tab, for one app: its lead's, or nothing when the app has no such tab. */
+    const termText = (work, t, tab) => { const own = ownTab(work, tab); return own ? t[own.lead] ?? '' : null; };
+    // A term the apps share (same key, English, note, and the same text in every tab both have) is one row; a key the
+    // apps translate differently is a row per app, so a customer's choice reaches only the app it was made for.
+    const sameTerm = (a, b) => a.t.en === b.t.en && (a.t.note ?? '') === (b.t.note ?? '')
+        && tabs.every((tab) => { const x = termText(a.work, a.t, tab); const y = termText(b.work, b.t, tab); return x === null || y === null || x === y; });
+    const termRows = (lists) => {
+        const out = [];
+        for (const { work, terms } of lists) {
+            for (const t of terms) {
+                const item = { work, t };
+                const row = out.find((x) => x.t.key === t.key && x.items.every((i) => sameTerm(i, item)));
+                if (row) { row.items.push(item); } else { out.push({ t, items: [item] }); }
+            }
+        }
+        return out.map((x) => ({
+            ...x,
+            works: x.items.map((i) => i.work),
+            apps: x.items.map((i) => i.work.snapshot.app.name).join(APP_SEP),
+            text: (tab) => x.items.map((i) => termText(i.work, i.t, tab)).find((s) => s !== null) ?? '',
+        }));
+    };
 
     if (round === 'terms') {
-        const header = ['Sleutel', 'Engels', 'Aantal teksten', 'Toelichting', ...tabs.flatMap(({ label }) => [`Standaard BC ${label}`, `Andere apps ${label}`, `Voorstel ${label}`, `Definitief ${label}`]), 'Opmerking'];
-        const columns = [{ width: 14, hidden: true }, { width: 26 }, { width: 9 }, { width: 40 }, ...tabs.flatMap(() => [{ width: 20 }, { width: 20 }, { width: 22 }, { width: 22, style: STYLE.edit }]), { width: 30, style: STYLE.edit }];
+        const header = ['Sleutel', ...appHead, 'Engels', 'Aantal teksten', 'Toelichting', ...tabs.flatMap(({ label }) => [`Standaard BC ${label}`, `Andere apps ${label}`, `Voorstel ${label}`, `Definitief ${label}`]), 'Opmerking'];
+        const columns = [{ width: 14, hidden: true }, ...appWidth, { width: 26 }, { width: 9 }, { width: 40 }, ...tabs.flatMap(() => [{ width: 20 }, { width: 20 }, { width: 22 }, { width: 22, style: STYLE.edit }]), { width: 30, style: STYLE.edit }];
         const rows = [header.map((h) => ({ v: h, s: STYLE.header }))];
-        const terms = [...glossary.terms].map((t) => ({ t, n: countOf(t) })).sort((a, b) => b.n - a.n || a.t.en.localeCompare(b.t.en));
-        for (const { t, n } of terms) {
+        const terms = termRows(works.map((work) => ({ work, terms: work.glossary.terms })))
+            .map((x) => ({ ...x, n: x.works.reduce((sum, w) => sum + countOf(w, x.t), 0) }))
+            .sort((a, b) => b.n - a.n || a.t.en.localeCompare(b.t.en) || a.apps.localeCompare(b.apps));
+        for (const { t, n, works: own, apps, text } of terms) {
             // A group shows the reference of its lead, else of the first variant that has one.
             const refs = tabs.map((tab) => {
-                const all = tab.langs.map((l) => referenceFor(reference, l, termPhrases(t)[0]));
+                const all = own.filter((w) => ownTab(w, tab)).flatMap((w) => tab.langs.map((l) => referenceFor(w.reference, l, termPhrases(t)[0])));
                 return { ms: all.find((r) => r.ms)?.ms ?? null, other: all.find((r) => r.other)?.other ?? null };
             });
-            rows.push([t.key, t.en, String(n), t.note ?? '', ...tabs.flatMap((tab, i) => [refs[i].ms ?? '', refs[i].other ?? '', t[tab.lead] ?? '', t[tab.lead] ?? '']), '']);
+            rows.push([t.key, ...appCol(apps), t.en, String(n), t.note ?? '', ...tabs.flatMap((tab, i) => [refs[i].ms ?? '', refs[i].other ?? '', text(tab), text(tab)]), '']);
         }
-        sheets.push({ name: 'Termen', columns, rows, freeze: { columns: 2, rows: 1 }, autoFilter: true });
+        sheets.push({ name: 'Termen', columns, rows, freeze: { columns: multi ? 3 : 2, rows: 1 }, autoFilter: true });
     } else {
         // A round over what is still open shows per tab only the strings open in one of its languages, and only the
         // terms those strings use: what the customer confirmed before does not come back.
-        const openOnly = work.review.scope === 'open';
-        const shown = (u, tab) => Boolean(work.review.units[u.id]?.[tab.lead]) && !isBlank(u.src)
-            && (!openOnly || openLangs(u, langs, work.snapshot).some((l) => tab.langs.includes(l)));
-        if (glossary) {
-            const srcs = work.units.filter((u) => tabs.some((t) => shown(u, t))).map((u) => u.src);
-            const terms = openOnly ? glossary.terms.filter((t) => { const re = termRegex(t); return srcs.some((s) => re.test(s)); }) : glossary.terms;
-            const rows = [['Sleutel', 'Engels', ...tabs.map((t) => t.label), 'Toelichting'].map((h) => ({ v: h, s: STYLE.header }))];
-            for (const t of terms) { rows.push([t.key, t.en, ...tabs.map((tab) => t[tab.lead] ?? ''), t.note ?? '']); }
-            sheets.push({ name: 'Termen', columns: [{ width: 14, hidden: true }, { width: 26 }, ...tabs.map(() => ({ width: 26 })), { width: 50 }], rows, freeze: { columns: 2, rows: 1 }, autoFilter: true });
+        // `tab` is the app's own tab: its lead decides.
+        const shownIn = (work) => {
+            const openOnly = work.review.scope === 'open';
+            return (u, tab) => Boolean(work.review.units[u.id]?.[tab.lead]) && !isBlank(u.src)
+                && (!openOnly || openLangs(u, work.langs, work.snapshot).some((l) => tab.langs.includes(l)));
+        };
+        const withGlossary = works.filter((w) => w.glossary);
+        if (withGlossary.length) {
+            const lists = withGlossary.map((work) => {
+                const shown = shownIn(work);
+                const srcs = work.units.filter((u) => tabsOf(work).some((t) => shown(u, t))).map((u) => u.src);
+                const terms = work.review.scope === 'open' ? work.glossary.terms.filter((t) => { const re = termRegex(t); return srcs.some((s) => re.test(s)); }) : work.glossary.terms;
+                return { work, terms };
+            });
+            const rows = [['Sleutel', ...appHead, 'Engels', ...tabs.map((t) => t.label), 'Toelichting'].map((h) => ({ v: h, s: STYLE.header }))];
+            for (const { t, apps, text } of termRows(lists)) { rows.push([t.key, ...appCol(apps), t.en, ...tabs.map(text), t.note ?? '']); }
+            sheets.push({ name: 'Termen', columns: [{ width: 14, hidden: true }, ...appWidth, { width: 26 }, ...tabs.map(() => ({ width: 26 })), { width: 50 }], rows, freeze: { columns: multi ? 3 : 2, rows: 1 }, autoFilter: true });
         }
         const refTextOf = (u, l) => { const ref = u.ref?.[l]; return ref?.ms ? `BC: ${ref.ms}` : ref?.other ? `App: ${ref.other}` : ''; };
         for (const tab of tabs) {
             const group = tab.langs.length > 1;
             // A group shows the current text of every variant, so the customer sees where they differ today.
-            const header = ['Sleutel', 'Waar', 'Engels', ...(group ? tab.langs.map((l) => `Huidig ${l}`) : ['Huidig']), 'Referentie', 'Oordeel', 'Reden', 'Focus', 'Definitief', 'Opmerking'];
-            const columns = [{ width: 18, hidden: true }, { width: 36 }, { width: 36 }, ...tab.langs.map(() => ({ width: 36 })), { width: 24 }, { width: 10 }, { width: 40 }, { width: 8 }, { width: 36, style: STYLE.edit }, { width: 30, style: STYLE.edit }];
+            const header = ['Sleutel', ...appHead, 'Waar', 'Engels', ...(group ? tab.langs.map((l) => `Huidig ${l}`) : ['Huidig']), 'Referentie', 'Oordeel', 'Reden', 'Focus', 'Definitief', 'Opmerking'];
+            const columns = [{ width: 18, hidden: true }, ...appWidth, { width: 36 }, { width: 36 }, ...tab.langs.map(() => ({ width: 36 })), { width: 24 }, { width: 10 }, { width: 40 }, { width: 8 }, { width: 36, style: STYLE.edit }, { width: 30, style: STYLE.edit }];
             const rows = [header.map((h) => ({ v: h, s: STYLE.header }))];
-            for (const u of work.units) {
-                if (!shown(u, tab)) { continue; }
-                const d = work.review.units[u.id];
-                const refs = tab.langs.map((l) => [l, refTextOf(u, l)]).filter(([, t]) => t);
-                const refText = new Set(refs.map(([, t]) => t)).size > 1 ? refs.map(([l, t]) => `${l} ${t}`).join(' | ') : refs[0]?.[1] ?? '';
-                // Each variant has its decision (merge derives the followers'); the tab shows the most severe one.
-                const v = group && tab.langs.every((l) => d[l]) ? tabVerdict(tab, d) : d[tab.lead];
-                rows.push([u.id, readableContext(u.note), u.src, ...tab.langs.map((l) => u.langs[l].cur ?? ''), refText, { v: v.v, s: verdictStyle(v.v) }, v.r ?? '', isFocus(u.cat, v.v) ? 'Ja' : 'Nee', finalFor(u, tab.lead, d[tab.lead]) ?? '', '']);
+            for (const work of works) {
+                // An app without this tab's languages has no rows here; an app that has them uses its own lead.
+                const own = ownTab(work, tab);
+                if (!own) { continue; }
+                const shown = shownIn(work);
+                for (const u of work.units) {
+                    if (!shown(u, own)) { continue; }
+                    const d = work.review.units[u.id];
+                    const refs = tab.langs.map((l) => [l, refTextOf(u, l)]).filter(([, t]) => t);
+                    const refText = new Set(refs.map(([, t]) => t)).size > 1 ? refs.map(([l, t]) => `${l} ${t}`).join(' | ') : refs[0]?.[1] ?? '';
+                    // Each variant has its decision (merge derives the followers'); the tab shows the most severe one.
+                    const v = group && own.langs.every((l) => d[l]) ? tabVerdict(own, d) : d[own.lead];
+                    rows.push([u.id, ...appCol(work.snapshot.app.name), readableContext(u.note), u.src, ...tab.langs.map((l) => u.langs[l].cur ?? ''), refText, { v: v.v, s: verdictStyle(v.v) }, v.r ?? '', isFocus(u.cat, v.v) ? 'Ja' : 'Nee', finalFor(u, own.lead, d[own.lead]) ?? '', '']);
+                }
             }
-            sheets.push({ name: tab.label, columns, rows, freeze: { columns: 3, rows: 1 }, autoFilter: true });
+            sheets.push({ name: tab.label, columns, rows, freeze: { columns: multi ? 4 : 3, rows: 1 }, autoFilter: true });
         }
     }
-    sheets.push(metaSheet(work, round));
+    sheets.push(metaSheet(works, round, tabs));
 
-    const out = resolve(opts.out ?? join(work.dir, `${slug(work.snapshot.app.name)}-${round === 'terms' ? 'termen' : 'teksten'}.xlsx`));
+    const name = multi ? sharedSlug(works) : slug(works[0].snapshot.app.name);
+    const out = resolve(opts.out ?? join(works[0].dir, `${name}-${round === 'terms' ? 'termen' : 'teksten'}.xlsx`));
     mkdirSync(dirname(out), { recursive: true });
     writeFileSync(out, writeWorkbook(sheets));
-    return { status: 'exported', round, file: out, sheets: sheets.filter((s) => !s.hidden).map((s) => ({ name: s.name, rows: s.rows.length - 1 })) };
+    return {
+        status: 'exported',
+        round,
+        file: out,
+        ...(multi ? { apps: works.map((w) => ({ app: w.snapshot.app.name, work: w.dir })) } : {}),
+        sheets: sheets.filter((s) => !s.hidden).map((s) => ({ name: s.name, rows: s.rows.length - 1 })),
+    };
 }
 
 /* ------------------------------------------------------------------ *
@@ -810,6 +932,20 @@ function requireColumns(sheet, names) {
     }
 }
 
+/** Stops when the workbook was exported for other apps than the work folder's. */
+function checkApp(meta, app) {
+    if (!meta?.app) { return; }
+    const apps = appsOf({ v: meta.app });
+    if (!apps.includes(app)) {
+        throw new UsageError(`this workbook belongs to app${apps.length > 1 ? 's' : ''} "${apps.join('", "')}", the work folder to "${app}"`);
+    }
+}
+
+/** A workbook over several apps: true when its `_meta` names more than one. */
+const isMultiApp = (meta) => Boolean(meta?.app) && appsOf({ v: meta.app }).length > 1;
+/** In a workbook over several apps the App column is required: without it every app would take every row. */
+const multiAppColumn = (meta) => (isMultiApp(meta) ? ['App'] : []);
+
 export function commandImportTerms(opts) {
     const work = loadWork(opts);
     const glossaryPath = join(work.dir, 'glossary.json');
@@ -818,22 +954,33 @@ export function commandImportTerms(opts) {
     const sheets = readWorkbook(readFileSync(resolve(need(opts, 'xlsx'))));
     const meta = metaOf(sheets);
     if (meta && meta.round !== 'terms') { throw new UsageError(`this workbook is round "${meta.round}", not the terms round`); }
+    const app = work.snapshot.app.name;
+    checkApp(meta, app);
     const sheet = sheets.find((s) => s.name === 'Termen');
     if (!sheet) { throw new UsageError('the workbook has no Termen sheet'); }
-    const tabs = tabsOf(work);
-    requireColumns(sheet, ['Sleutel', 'Engels', ...tabs.map((t) => `Definitief ${t.label}`)]);
+    // The column of a tab is found by its languages: in a workbook over several apps another app may have put the
+    // variants in another order ("nl-NL + nl-BE").
+    const heads = (sheet.rows[0] ?? []).map((c) => (c?.v ?? '').trim());
+    const tabs = tabsOf(work).map((t) => ({
+        ...t,
+        column: heads.find((h) => h.startsWith('Definitief ') && sameLangs(sheetLangs(h.slice('Definitief '.length)) ?? [], t.langs)) ?? `Definitief ${t.label}`,
+    }));
+    requireColumns(sheet, ['Sleutel', 'Engels', ...multiAppColumn(meta), ...tabs.map((t) => t.column)]);
 
     const changed = [];
     const unknown = [];
     const remarks = [];
     let kept = 0;
+    let otherApps = 0;
     for (const rec of recordsOf(sheet)) {
+        // A workbook over several apps: a row is this app's when its App cell names it.
+        if ('App' in rec && !appsOf(rec.App).includes(app)) { otherApps++; continue; }
         const key = cellText(rec.Sleutel).trim();
         const term = glossary.terms.find((t) => t.key === key);
         if (!term) { unknown.push({ row: rec._row, key, en: cellText(rec.Engels) }); continue; }
         // A group of variants has one column: its term goes to every variant.
         for (const tab of tabs) {
-            const value = cellText(rec[`Definitief ${tab.label}`]).trim();
+            const value = cellText(rec[tab.column]).trim();
             for (const lang of tab.langs) {
                 if (!value || value === (term[lang] ?? '')) { kept++; continue; }
                 changed.push({ key, en: term.en, lang, from: term[lang] ?? null, to: value });
@@ -851,7 +998,7 @@ export function commandImportTerms(opts) {
     if (opts.project) { projectGlossaryForWrite(opts.project); }
     writeJson(glossaryPath, glossary);
     const projectGlossary = opts.project ? writeProjectGlossary(opts.project, glossary) : null;
-    return { status: 'terms-imported', glossary: glossaryPath, projectGlossary, kept, changed, unknown, remarks };
+    return { status: 'terms-imported', app, glossary: glossaryPath, projectGlossary, kept, changed, unknown, remarks, ...(otherApps ? { otherApps } : {}) };
 }
 
 /* ------------------------------------------------------------------ *
@@ -1199,9 +1346,8 @@ export function commandImport(opts) {
     const sheets = readWorkbook(readFileSync(resolve(need(opts, 'xlsx'))));
     const meta = metaOf(sheets);
     if (meta && meta.round !== 'texts') { throw new UsageError(`this workbook is round "${meta.round}" — import-terms reads the terms round`); }
-    if (meta?.app && meta.app !== work.snapshot.app.name) {
-        throw new UsageError(`this workbook belongs to app "${meta.app}", the work folder to "${work.snapshot.app.name}"`);
-    }
+    const app = work.snapshot.app.name;
+    checkApp(meta, app);
     const warnings = [];
     if (!meta) { warnings.push('the workbook has no _meta sheet: check that it comes from this review'); }
     const workScope = work.snapshot.feature ? 'feature' : 'full';
@@ -1212,9 +1358,15 @@ export function commandImport(opts) {
         if (!s.hidden && !sheetLangs(s.name) && !INFO_SHEETS.includes(s.name)) { warnings.push(`sheet "${s.name}" is not a language tab and was ignored`); }
     }
     // A tab is one language, or a group of variants ("nl-BE + nl-NL") whose Definitief goes to each of them.
-    const langSheets = sheets.filter((s) => !s.hidden && sheetLangs(s.name)).flatMap((sheet) => sheetLangs(sheet.name).map((lang, i) => ({ sheet, lang, first: i === 0 })));
-    const twice = langSheets.map((x) => x.lang).filter((l, i, all) => all.indexOf(l) !== i);
+    const tabSheets = sheets.filter((s) => !s.hidden && sheetLangs(s.name));
+    const twice = tabSheets.flatMap((s) => sheetLangs(s.name)).filter((l, i, all) => all.indexOf(l) !== i);
     if (twice.length) { throw new UsageError(`the workbook has more than one tab for ${[...new Set(twice)].join(', ')} — keep one tab per language`); }
+    // A workbook over several apps holds the tabs of every app: this app takes only the tabs of its own languages, and
+    // never gets a new translation file for another app's language.
+    const multiApp = isMultiApp(meta);
+    const langSheets = tabSheets.flatMap((sheet) => sheetLangs(sheet.name)
+        .filter((lang) => !multiApp || work.langs.includes(lang))
+        .map((lang, i) => ({ sheet, lang, first: i === 0 })));
     const p = projectFiles(need(opts, 'project'), opts.g);
     const g = parseXlf(readFileSync(p.gFile, 'utf8'));
     const gById = new Map(g.units.map((u) => [u.id, u]));
@@ -1231,17 +1383,19 @@ export function commandImport(opts) {
     const results = {};
     const remarks = [];
     for (const { sheet, lang, first } of langSheets) {
-        requireColumns(sheet, ['Sleutel', 'Engels', 'Definitief']);
+        requireColumns(sheet, ['Sleutel', ...multiAppColumn(meta), 'Engels', 'Definitief']);
         const current = currents.find((c) => c.lang === lang) ?? null;
         if (scope && !current?.parsed.units.length) {
             throw new UsageError(`the feature mode adds to existing translation files, and ${lang} has none with units in ${p.tdir} — a new language is a round over the whole app`);
         }
-        const r = { file: current?.path ?? join(p.tdir, `${gBase}.${lang}.xlf`), rows: 0, proposal: 0, changedByCustomer: 0, unchanged: 0, rejected: [], conflicts: [], removed: [], outOfScope: [], empty: [], duplicates: [] };
+        const r = { file: current?.path ?? join(p.tdir, `${gBase}.${lang}.xlf`), rows: 0, proposal: 0, changedByCustomer: 0, unchanged: 0, otherApps: 0, rejected: [], conflicts: [], removed: [], outOfScope: [], empty: [], duplicates: [] };
         const decisions = new Map();
         const curById = new Map((current?.parsed.units ?? []).map((u) => [u.id, u]));
         for (const rec of recordsOf(sheet)) {
             const key = cellText(rec.Sleutel).trim();
             if (!key) { continue; }
+            // A workbook over several apps: the rows of the other apps are theirs to import (their ids can be the same).
+            if ('App' in rec && cellText(rec.App).trim() !== app) { r.otherApps++; continue; }
             r.rows++;
             const gu = gById.get(key);
             if (!gu) { r.removed.push({ row: rec._row, key }); continue; }
@@ -1329,6 +1483,7 @@ export function commandImport(opts) {
             file: r.file,
             written: !dry,
             rows: r.rows,
+            ...(r.otherApps ? { otherApps: r.otherApps } : {}),
             proposal: r.proposal,
             changedByCustomer: r.changedByCustomer,
             unchanged: r.unchanged,

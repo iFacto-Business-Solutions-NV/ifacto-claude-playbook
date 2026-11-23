@@ -44,6 +44,12 @@ Nobody prepares the glossary: step 2 builds it during the run, from the standard
 DistriApps translations and the app's own strings. It keeps the parallel reviewers consistent —
 one concept, one translation — and the customer sees it in the workbook as information.
 
+**One workbook per customer round, always.** Also when the round covers several apps of one
+repo (a BE, NL and W1 app, for instance): each app keeps its own work folder, and one `export`
+with every `--work` writes one workbook with an App column. Never hand the customer a file per
+app, per language or per retry. Re-exporting with the same `--work` order overwrites the same
+file.
+
 By default the customer gets **one workbook** (step 5). The terms round (step 3) is optional: run
 it only when the developer asks for it, for instance for an app with many of the customer's own
 concepts. Objections to a term then come back in the Opmerking column of step 5; carry them into
@@ -66,6 +72,13 @@ Every step reads and writes one folder, by default
 `~/Downloads/translation-review/<app>-<date>/` (`--work` to choose another). It holds the
 snapshot, the reference translations, `glossary.json`, the review and the workbooks, and it
 outlives the session — give the developer its path at every step.
+
+**Several apps in one round:** one work folder per app, every snapshot from the same checkout
+(the same commit). Run steps 1, 2 and 4 per app, then export once over all of them (steps 3
+and 5) and import that one workbook once per app (step 6). The apps may have different
+languages: the workbook has a tab for every language of any app, and each app fills only the
+tabs of its own languages. The workbook lands in the first work folder, named after what the app
+names share.
 
 It holds customer texts and internal verdicts: it never goes into a repository, and only the
 workbooks go to the customer.
@@ -197,6 +210,9 @@ as it is.
 node ~/.claude/skills/iFacto.translation-review/scripts/translation-review.mjs export --work "<work>" --round terms
 ```
 
+Several apps: one `--work` per app in the same command (`--work "<work A>" --work "<work B>"`).
+A term the apps share is one row; a key the apps translate differently is a row per app.
+
 Give the developer the workbook path. It is meant for a short session with the customer; share
 it as one file (Teams, SharePoint), not as mailed copies. Stop here.
 
@@ -207,7 +223,8 @@ node ~/.claude/skills/iFacto.translation-review/scripts/translation-review.mjs i
 ```
 
 The chosen terms go into `glossary.json` and into `<App>/translation-glossary.json`. Report the
-changed terms and the remarks.
+changed terms and the remarks. A workbook over several apps: run `import-terms` once per app, each
+with its own `--work` and `--project`; each takes only the rows whose App names it.
 
 ### 4. Review
 
@@ -280,6 +297,13 @@ variant takes its text.
 node ~/.claude/skills/iFacto.translation-review/scripts/translation-review.mjs export --work "<work>" --round texts
 ```
 
+Several apps: one export, one `--work` per app (`--work "<work A>" --work "<work B>"`). Every tab
+holds the rows of every app that has its languages, and the App column says which. The script
+refuses two folders of the same app, folders from different commits (another repo, or a checkout
+that moved between the snapshots), a feature round mixed with a full round, and a language that
+one app groups with its variants and another does not: snapshot every app with
+`--separate-variants` then.
+
 Tell the developer the workbook path, the number of focus rows per tab, and who has to
 check each tab: a language nobody at the customer checks goes in as our proposal,
 unchecked. A group tab shows the current text of every variant (`Huidig nl-BE`, `Huidig nl-NL`)
@@ -295,6 +319,12 @@ branch. Then:
 ```bash
 node ~/.claude/skills/iFacto.translation-review/scripts/translation-review.mjs import --work "<work>" --xlsx "<file>" --project "<repo>/<App>" --dry-run
 ```
+
+A workbook over several apps: import it once per app, each with its own `--work` and
+`--project`. Each import takes only the rows of its own app (`otherApps` counts the rest) and
+only the tabs of its own languages; the trans-unit ids of two apps can be the same, so never
+filter the rows by hand. A workbook over several apps whose App column was deleted or renamed is
+refused: ask for the workbook with its headers as exported.
 
 Report per language: rows, proposals taken, texts changed by the customer, and the items below.
 A group tab is imported into the file of each of its variants, so it reports once per variant;
@@ -384,6 +414,8 @@ The remarks (`Opmerking`) are in the report. Read them before the commit:
   filter `units.json` or the review files to pick strings.
 - **Never change a customer's text silently.** A rejected text is reported, not repaired.
 - **Only the workbooks go to the customer** — never the work folder.
+- **One workbook per customer round.** Several apps go into one export with a `--work` per app;
+  never a workbook per app.
 - **No customer data in BCCompanyGuidelines.** This skill is published; a customer's terms
   live in the customer repo (`translation-glossary.json`).
 - **Subagents on Sonnet.** The review is broad, not deep; the validator guards the format.

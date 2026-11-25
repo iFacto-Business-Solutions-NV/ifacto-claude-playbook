@@ -34,6 +34,8 @@ Arguments:
 
 Key Options:
   --testmethods <methods>    Specific test method name(s) to run (runs all if omitted)
+  --testgroups <file>        JSON file with several codeunits (and methods) to run over ONE connection;
+                             replaces <codeunitId> and --testmethods
   --project <path>           AL project folder path — used to locate launch.json
   --company <name>           Company name (e.g., 'CRONUS International Ltd.')
   --environmentname <name>   Sandbox environment name (e.g., 'sandbox')
@@ -89,7 +91,7 @@ Determine what to run based on user input:
 |---|---|
 | Single codeunit ID (e.g., `50100`) | Run once with that ID |
 | Single codeunit name | Resolve the numeric ID from the workspace, then run |
-| Multiple codeunit IDs/names | Run `al runtests` once per codeunit ID; aggregate results |
+| Multiple codeunit IDs/names | One `al runtests --testgroups` call for all of them (Step 3) |
 | Specific test method | Use `--testmethods <methodName>` |
 | `/iFacto.Pullrequest` Step 4 (the PR test gate) | Every test codeunit in the workspace (`Subtype = Test`), each run with all methods — do not ask. Any FAIL or ERROR is a hard stop for the PR |
 | No input / "all" (outside the PR gate) | Ask with `AskUserQuestion` — running all codeunits is not supported in a single call. Offer the 3 test codeunits most likely meant (the ones touched by the current change, or the most recently modified in the workspace), each labelled with ID + name, and let "Other" take a codeunit you did not list |
@@ -113,7 +115,24 @@ al runtests <codeunitId> \
 
 **Optional:** Add `--testmethods <methodName>` to run a single test method.
 
-For multiple codeunits, repeat the command for each codeunit ID and collect all outputs.
+**More than one codeunit → one call with `--testgroups`.** Every `al runtests` call signs in and opens a session of its own; `--testgroups` runs the whole set over one connection. Write the set as a JSON array to a temporary file outside the repository (the session scratchpad with the Write tool, or `mktemp` in Bash — PowerShell has no `mktemp`), one entry per codeunit — `testMethods` only when a subset of its methods runs:
+
+```json
+[{ "codeunitId": 50100 }, { "codeunitId": 50101, "testMethods": ["MethodA", "MethodB"] }]
+```
+
+```bash
+al runtests --testgroups "<groupsFile>" \
+  --project "<projectFolder>" \
+  --environmentname "<environmentName>" \
+  --environmenttype Sandbox \
+  --tenant "<tenant>" \
+  [--company "<companyName>"]
+```
+
+`--testgroups` cannot be combined with a `<codeunitId>` or `--testmethods`. Remove the file after the run.
+
+**Every entry must come back.** Match every codeunit of the groups file, and every method it lists, against the result. A codeunit or method missing from the output, or a codeunit that comes back without any method result, means the run did not complete for it: report it as **ERROR (not run)**, never as PASS and never as a RED. A RED, a GREEN or the PR gate is never decided on a part of the scope. An older `al` tool whose `al runtests --help` does not list `--testgroups` → one call per codeunit instead, and collect all outputs.
 
 ### Step 4: Execute and Collect Output
 
@@ -163,13 +182,13 @@ For failures, include the full error message from the CLI output.
 | Production environment detected | STOP — do not run tests against production |
 | OnPrem environment detected | STOP — do not run tests against OnPrem; require a Sandbox configuration |
 | No Sandbox configuration in launch.json | STOP — do not fall back to any other environment type |
-| Multiple codeunits requested | Run sequentially, one command per codeunit; aggregate results |
+| Multiple codeunits requested | One `--testgroups` call (Step 3); one command per codeunit only when the tool has no `--testgroups` |
 
 ## Constraints
 
 - **SaaS sandbox only** — will not run against OnPrem, Production or a QA environment; `"environmentType": "Sandbox"` is required in `launch.json`
 - **App must be pre-deployed** — this skill does not publish; use `al-build-validation` for that
-- **One codeunit per command** — `al runtests` takes a single `<codeunitId>`; run multiple times for multiple codeunits
+- **One connection per run** — a single codeunit runs with `<codeunitId>`, several with one `--testgroups` file; never one call per codeunit when `--testgroups` is available
 - **Requires `al` CLI prerelease** — `al runtests` is part of `microsoft.dynamics.businesscentral.development.tools` prerelease (`18.x` or later)
 
 ## Output Format

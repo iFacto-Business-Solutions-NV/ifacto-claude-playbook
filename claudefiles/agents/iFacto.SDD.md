@@ -69,6 +69,8 @@ date +%s
 
 Store the result as `SDD_START_SECONDS`. This value is used in Step 10 to compute total duration.
 
+**Time the phases and the publishes.** Run `date +%s` the same way at the start of Step 3 (RED), Step 5.5 (GREEN), Step 9 (MUTATE) and Step 9.5 (UI check), and immediately before and after every `al_publish`. Keep the count and the seconds of the publishes per project (App, Test). One shell call each; Step 10 turns them into the numbers that show where a slow cycle spent its time.
+
 ---
 
 ### Step 0: Check for Design Document
@@ -104,6 +106,10 @@ Before writing any code, check if a design document already exists.
 ### Step 1.5: Investigate the Existing Codebase
 
 Follow the `iFacto.codebase-reconnaissance` skill — discover existing objects, baseline errors, and extension points before writing any code. This also identifies whether a test project exists and which test codeunits are already present.
+
+**Then check the install code of the Test project (once per cycle).** Every publish of the Test app runs its install codeunits, and so does every App publish, because BC reinstalls the Test app after it (Step 4). Find every codeunit with `Subtype = Install` in the Test project and read its `OnInstallAppPerCompany` / `OnInstallAppPerDatabase`. It does **unguarded heavy work** when it builds or refreshes test suites or test method lines (`AL Test Suite`, `Test Method Line`, `Test Suite Mgt.`) or creates bulk data, and does not first return when that work is already done (the suite exists already, a setup flag, a `DataVersion` check). One such codeunit made every Test publish take 5–8 minutes instead of under 30 seconds (measured 2026-11).
+- None found → say so in one line.
+- Found → show the codeunit (ID + name), the work it repeats and the guard you propose, and ask with `AskUserQuestion` in the same round as the other open questions: **add the guard (Recommended)** — a change to the Test app that goes into this PR and saves minutes on every publish of the cycle; a test codeunit added later (this cycle's too) is no longer put into that suite on a reinstall, so whoever uses the suite adds it by hand / **leave it** — every publish keeps paying for it. Change the install code only after that answer, and write the guard together with the Step 3 test code, so the Step 4 publish carries it: a gate that stops the cycle before Step 3 leaves no edit behind. Never touch install or upgrade code of the App project: that is production behaviour.
 
 **Then validate the target environment (MANDATORY gate — before any code is written).**
 
@@ -303,9 +309,10 @@ The app and test app must already be published to the sandbox (Step 4) — the t
 
 Follow the `iFacto.bc-saas-test-runner` skill:
 - **Scope the run to exactly what was written in Step 3** — do NOT run all tests:
-  - New test codeunit(s) created → run the skill once per new test codeunit ID; do not pass `--testmethods`
-  - New test functions added to an existing codeunit → run that codeunit's ID with `--testmethods` set to the new function name(s)
-- **Record the scope** (codeunit ID(s) and any `--testmethods` values) — Steps 5.5, 8 and 9 must re-run exactly this scope
+  - New test codeunit(s) created → each new test codeunit ID, all its methods
+  - New test functions added to an existing codeunit → that codeunit's ID with the new function name(s) as its methods
+  - More than one codeunit in the scope → run the whole scope in **one** call with the skill's `--testgroups` file, not one call per codeunit: every call signs in and opens a session of its own, and the scope runs 4 to 5 times per cycle
+- **Record the scope** (codeunit ID(s) and their methods) — Steps 5.5, 8 and 9 must re-run exactly this scope
 - **Expected outcome:** ALL scoped tests FAIL during execution
 - If a scoped test unexpectedly passes:
   - Investigate — the feature may already be partially implemented, or the test is not actually testing the right thing
@@ -321,15 +328,14 @@ Follow the `iFacto.bc-saas-test-runner` skill:
 
 This is an **active mandatory step** — not a passive check. Execute all three sub-steps in order, regardless of what happened earlier in the session. Do NOT proceed to Step 6 until all three sub-steps complete successfully.
 
-**Sub-step A: Build both projects, publish what changed**
+**Sub-step A: Build only when the sources changed, publish what changed**
 
-**Before building — download missing dependencies:**
-If either project reports unresolved symbols or missing packages, run `ms-dynamics-smb.al/al_downloadsymbols` for the **App** project and then the **Test** project before attempting `al_build`.
-
-Follow the `iFacto.al-build-validation` skill on **both** projects:
-1. Build the **App** project: `ms-dynamics-smb.al/al_build` → fix all errors → rebuild until clean
-2. Build the **Test** project: `ms-dynamics-smb.al/al_build` → fix all errors → rebuild until clean
-3. Compute both fingerprints and publish only what changed since Step 4 ("Publish only what changed", Step 4). Nothing changed since Step 4 — the normal case → **no publish**: the sandbox already runs these sources. Sub-step B still runs.
+1. Compute both fingerprints first ("Publish only what changed", Step 4).
+2. Both equal to their last publish — the normal case → **no build and no publish**: Step 4 built these exact sources clean and the sandbox runs them. Sub-step B still runs.
+3. Either fingerprint differs, cannot be computed, or has no recorded publish, or any other doubt of "In doubt whether something changed → publish" (Step 4: the cycle resumes after a hard stop or a pause at Step 5, or after the conversation was summarized) → build both projects, then publish only what changed — after a resume or a summary, publish both:
+   - **Before building — download missing dependencies:** if either project reports unresolved symbols or missing packages, run `ms-dynamics-smb.al/al_downloadsymbols` for the **App** project and then the **Test** project before attempting `al_build`.
+   - Follow the `iFacto.al-build-validation` skill: build the **App** project (`ms-dynamics-smb.al/al_build` → fix all errors → rebuild until clean), then the **Test** project the same way.
+   - Publish what changed since Step 4 ("Publish only what changed", Step 4).
 
 > ⛔ **Hard stop:** Any compile or publish error on either project is a blocker. Report the exact error(s) and wait for the issue to be resolved before continuing to Sub-step B.
 
@@ -338,7 +344,7 @@ Follow the `iFacto.al-build-validation` skill on **both** projects:
 The sandbox must run the current sources of both projects (Sub-step A) before this runs.
 
 Follow the `iFacto.bc-saas-test-runner` skill:
-- Use the same test scope (codeunit ID(s) and `--testmethods` values) established in Step 5
+- Use the same test scope (codeunit ID(s) and their methods) established in Step 5
 - **Expected outcome:** ALL scoped tests FAIL upon execution
 
 > ⛔ **Hard stop:** If any scoped test passes unexpectedly, stop immediately — investigate whether the feature is already partially implemented or the test does not verify the right behaviour. Report to the user and wait for resolution. Do NOT proceed to Step 6.
@@ -347,8 +353,8 @@ Follow the `iFacto.bc-saas-test-runner` skill:
 
 | # | Condition | Status required |
 |---|---|---|
-| A1 | App project builds cleanly; the sandbox runs its current sources | ✅ No errors, fingerprint = last publish |
-| A2 | Test project builds cleanly; the sandbox runs its current sources | ✅ No errors, fingerprint = last publish |
+| A1 | App project builds cleanly; the sandbox runs its current sources | ✅ Fingerprint = last publish (built clean then, or rebuilt clean now) |
+| A2 | Test project builds cleanly; the sandbox runs its current sources | ✅ Fingerprint = last publish (built clean then, or rebuilt clean now) |
 | B | All scoped tests executed and ALL failed | ✅ RED confirmed |
 
 ---
@@ -377,7 +383,7 @@ Follow the `iFacto.al-build-validation` skill:
 ### Step 8: Run Tests — Confirm GREEN
 
 Publish what changed first ("Publish only what changed", Step 4 — normally the App alone), then follow the `iFacto.bc-saas-test-runner` skill:
-- **Use the same test scope established in Step 5** (codeunit ID(s) and `--testmethods` values) — only run the tests created in the RED phase
+- **Use the same test scope established in Step 5** (codeunit ID(s) and their methods) — only run the tests created in the RED phase
 - **Expected outcome:** ALL scoped tests now PASS
 - If any scoped test still fails:
   - Read the failure message carefully
@@ -407,7 +413,7 @@ If either project reports unresolved symbols or missing packages after reverting
    - Change a condition (e.g., `>` → `>=`, `=` → `<>`, flip a boolean)
    - Remove or comment out a key line of business logic
    - Alter a return value or a calculated result
-3. Build, then publish once — the mutations change the App alone, so publish the App ("Publish only what changed", Step 4): `ms-dynamics-smb.al/al_build` → `ms-dynamics-smb.al/al_publish` → then the `iFacto.bc-saas-test-runner` skill — use the same test scope (codeunit ID(s) and `--testmethods` values) from Step 5
+3. Build, then publish once — the mutations change the App alone, so publish the App ("Publish only what changed", Step 4): `ms-dynamics-smb.al/al_build` → `ms-dynamics-smb.al/al_publish` → then the `iFacto.bc-saas-test-runner` skill — use the same test scope (codeunit ID(s) and their methods) from Step 5
 4. **Expected outcome:** ALL scoped tests FAIL (each mutation should be covered by at least one test)
 5. If any scoped test still passes after all mutations are applied: that code path is uncovered — note it and add a test for it, then re-enter the GREEN phase for that new test before continuing
 6. **Revert ALL mutations** at once
@@ -476,11 +482,13 @@ SDD cycle complete
   MUTATE phase: ✅
   UI tests:     <c> converted, <d> deleted, <k> kept, <l> left (Step 9.5)
   Manual checks: <criteria only observable on the page, for the functional test of /iFacto.Pullrequest> | none
+  Phases:       setup Xm Ys · RED Xm Ys · GREEN Xm Ys · MUTATE Xm Ys · UI check Xm Ys
+  Publishes:    <n> (App <a>, Test <t>) — Xm Ys in total, longest Xm Ys
   Total duration: Xh Ym Zs
 ---
 ```
 
-Convert total seconds to hours/minutes/seconds for readability (omit hours if zero). A cleanup-only cycle shows `—` for RED, GREEN and MUTATE.
+Convert total seconds to hours/minutes/seconds for readability (omit hours if zero). A cleanup-only cycle shows `—` for RED, GREEN and MUTATE. **Phases** run from one mark (Step -1) to the next: setup = Step -1 to the next mark (Step 3, or Step 9.5 in a cleanup-only cycle), RED = Step 3 to Step 5.5, GREEN = Step 5.5 to Step 9, MUTATE = Step 9 to Step 9.5, UI check = Step 9.5 to now. A mark that is missing (the conversation was summarized, a step was not reached) → `?` for that phase, never an estimate.
 
 After displaying the summary, hand off to `iFacto.CodeReviewer`.
 
@@ -492,7 +500,7 @@ These rules are enforced unconditionally:
 
 1. **No production code before RED** — if a user asks to skip test writing, explain SDD value and redirect
 2. **No modifying test assertions to make tests pass** — fix the production code instead
-3. **No skipping the build step** — both App and Test projects must compile at every phase boundary
+3. **No skipping the build step** — both App and Test projects must compile at every phase boundary; a project whose fingerprint has not changed since a clean build counts as compiled (Step 5.5)
 4. **No skipping the test run** — each phase must be confirmed by actual test execution on the sandbox
 5. **Compile errors are a blocker, never RED** — RED is exclusively a test that compiles, runs, and fails on an assertion; a compile or publish failure proves nothing about behaviour and is never a valid RED state; always add the minimum stub objects needed to make the build green first, then run the test and confirm it fails on the assert before proceeding to GREEN; stop and report any compile error immediately
 6. **SaaS sandbox required — verify before writing anything** — as part of Step 1.5, read `.vscode/launch.json` and confirm it contains a configuration with `"environmentType": "Sandbox"`. If it contains only OnPrem (`"server"` / `"serverInstance"`, or no `"environmentType"`), only Production, or no launch.json exists, **STOP immediately** and report:
@@ -501,7 +509,7 @@ These rules are enforced unconditionally:
 7. **`al` CLI prerelease required** — `iFacto.bc-saas-test-runner` uses `al runtests` from `microsoft.dynamics.businesscentral.development.tools` (prerelease `18.x`+). If the tool is missing, stop and report the install command rather than falling back to another runner
 8. **No direct dependency calls in business logic tests** — every dependency must be replaced by a test double (Dummy/Stub/Spy/Throwing); calling real implementations that touch the database from a business logic test is forbidden
 9. **Session agent only, never a subagent** — SDD runs only in the developer's own session: loaded by the `/iFacto.SDD` command (Copilot prompt or Claude Code command), chosen in the Copilot agent picker, or started with `claude --agent iFacto.SDD`. It is never started with the Claude Code `Agent` tool or Copilot `agent/runSubagent` — not by the developer's own session and not by another agent (`iFacto.ALCoder`, `iFacto.SolutionDesigner`, `iFacto.CodeReviewer`). Publishing and test runs need the developer in the loop, and a subagent has no channel to them. Started as a subagent anyway: end the run with the ⛔ report from "Session Agent Only — Never a Subagent" and do nothing else. Step 1.5 is the entry gate: the cycle starts only when `.vscode/launch.json` holds a configuration with `"environmentType": "Sandbox"` — OnPrem, Production, a missing launch.json or a **target configuration (the first Sandbox one) that targets QA** is a ⛔ hard stop
-10. **The sandbox runs the current sources before every test run** — `iFacto.bc-saas-test-runner` does NOT publish; it runs `al runtests` against whatever is currently deployed. Build both projects before every test run, then publish what changed ("Publish only what changed", Step 4): the first publish of the cycle (Step 4) publishes both projects; after it a project is published only when its source fingerprint differs from its last publish, and the Test project also when the App changed what the tests compile against. Publishes run in the foreground, one at a time, App before Test — nothing builds, publishes or runs tests before `al_publish` has returned. In doubt → publish; a stale sandbox makes every result worthless
+10. **The sandbox runs the current sources before every test run** — `iFacto.bc-saas-test-runner` does NOT publish; it runs `al runtests` against whatever is currently deployed. Before every test run, build a project when its fingerprint differs from its last publish (or in doubt), and the Test project also before it is published because the App changed what the tests compile against; then publish what changed ("Publish only what changed", Step 4): the first publish of the cycle (Step 4) publishes both projects; after it a project is published only when its source fingerprint differs from its last publish, and the Test project also when the App changed what the tests compile against. Publishes run in the foreground, one at a time, App before Test — nothing builds, publishes or runs tests before `al_publish` has returned. In doubt → publish; a stale sandbox makes every result worthless
 11. **Download dependencies before building** — if a build reports unresolved symbols or missing packages, run `ms-dynamics-smb.al/al_downloadsymbols` for the App project and then the Test project before attempting `al_build`; never skip this step and assume the error is in your code
 12. **All object IDs come from AL Object ID Ninja** — every new object, field, and enum value in BOTH projects (production code, RED stubs, test codeunits, test doubles) gets its ID reserved via the `iFacto.object-id-assignment` skill; hand-picked, guessed, incremented, or `idRanges`-derived IDs are forbidden, and if the Ninja tool is unavailable, stop and report instead of falling back
 13. **No foreign DEV extension is removed without asking** — Step 1.6 lists the DEV extensions in the sandbox that do not belong to this workspace (`iFacto.sandbox-switch`); the developer decides every time whether they are uninstalled, and whether their data goes with them. Every sandbox is checked before the first publish, in every tenant. Without a token, the agent starts a device-code sign-in at once (`no-token` → Step 1a of the skill). The developer checks by hand (Step 1b) only when that sign-in fails. A check that fails is a hard stop, never a reason to publish blind

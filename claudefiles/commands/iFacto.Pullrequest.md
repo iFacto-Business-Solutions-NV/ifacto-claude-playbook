@@ -26,7 +26,7 @@ Creates comprehensive pull request documentation with 5 mandatory sections.
 
 ## Step 4: Automated Test Run (MANDATORY GATE — SaaS sandbox)
 
-On a SaaS sandbox, **every** test codeunit in the workspace runs green on the code as it is now, before the code review starts. **A failing test → no review, no PR.**
+On a SaaS sandbox, **every** test codeunit in the workspace runs on the code as it is now, before the code review starts. **A failing test that may have anything to do with this change → no review, no PR.** A failure that provably has nothing to do with it (4.2) does not stop the PR: it is listed in the PR and in the report to the developer.
 
 ### 4.0 Decide from launch.json — never from the developer's word
 Read `.vscode/launch.json` in the AL project root and apply the `iFacto.bc-saas-test-runner` skill's Step 1 table:
@@ -41,14 +41,38 @@ Read `.vscode/launch.json` in the AL project root and apply the `iFacto.bc-saas-
 3. Run them all with the `iFacto.bc-saas-test-runner` skill in one `--testgroups` call, all methods of each (no `testMethods`). Do not ask which codeunits to run.
 4. No test codeunit in the workspace → nothing to run; continue (Step 3 already flags the missing tests).
 
-### 4.2 Hard stop on any failure
+### 4.2 Sort every failure — only a related failure stops the PR
 - **Every method passes** → continue with Step 5.
-- **Any FAIL or ERROR** → **STOP.** Show the full results with the error messages. Run no code review, generate no PR description, create no PR. Tell the developer to fix the code or the test and re-run `/iFacto.Pullrequest`. Do not offer to continue anyway, and do not skip, disable or rewrite a test to get past the gate.
+- **Any FAIL or ERROR** → sort each failing test method yourself, without asking, as **related** or **unrelated** to this change. The **change** is the Step 3 scope: every object added or changed on this branch or in the working tree. Three kinds of change reach further than their own objects:
+  - **Dependencies** — a change to `app.json` (dependencies, platform, application, runtime) or to a `nuget*.json` → **every** failure is related.
+  - **Files that are not `.al`** — count as a change to the object that owns them: a report layout → its report, an `.xlf` → every object it translates, an app resource file → every object that reads it (`NavApp.GetResource`).
+  - **Permissions** — a changed `permissionset` or `permissionsetextension` → every failure on a missing permission is related.
+
+A failure is **unrelated** only when **all four** checks hold, each proven from the files or the run output:
+1. **Test not changed** — its test codeunit is not in the change.
+2. **Error is clean** — the error message and the call stack of the failure name no object of the change (by ID or name). No call stack in the runner's JSON output → run that codeunit once more with `--raw` (the server log); still none → this check cannot be checked.
+3. **No reference** — no object of the change is reachable from the test: not from the test codeunit itself, and not through any App or Test object it calls, directly or through other objects (a table procedure that hands off to a Meth codeunit, a helper that calls a helper). Trace it from each object of the change outward with `al_find_references` / the symbol tools until no new object turns up. An object the change builds on counts as part of the change: the base object of a `tableextension`, `pageextension`, `reportextension` or `enumextension` in the change, the publisher of an event subscriber in the change.
+4. **Real result** — the runner reported a FAIL or ERROR with an error message for this method; it did not break off.
+
+**A path that leaves the workspace needs the master pipeline.** The checks only see the workspace. When the test's path leaves it — a `Library - *` codeunit, base-app or dependency code, `Codeunit.Run`, a posting — and the change contains an event subscriber, an extension object or an interface implementation, the change can reach the test through code you cannot trace. Such a failure is unrelated only when the four checks hold **and** the same test method also failed in the latest completed run of the repository's build pipeline on the target branch:
+- **The run:** `az pipelines runs list --branch refs/heads/{target} --status completed --top 1 --pipeline-ids {id}` — `{id}` is the build pipeline of this repository that runs the tests; with several, the one the target branch triggers.
+- **Its test runs:** `az rest --method get --resource 499b84ac-1321-427f-aa17-267ca6975798 --uri "https://dev.azure.com/{org}/{project}/_apis/test/runs" --uri-parameters buildUri=vstfs:///Build/Build/{buildId} api-version=7.1`
+- **Their failures:** per run, `az rest` (same `--resource`) on `.../_apis/test/Runs/{runId}/results` with `--uri-parameters outcomes=Failed api-version=7.1`. Keep every query parameter in `--uri-parameters`: a `&` in `--uri` breaks on the Windows `az.cmd` shim.
+- The same codeunit and method failed there **with the same first line of the error** → unrelated. A different error there, it passed there, did not run there, the pipeline publishes no test results, or the lookup fails → **related**.
+
+**Any check that does not hold, cannot be checked (no call stack in the output, a helper you cannot read) or leaves a doubt → related.** Never call a failure unrelated because it looks old, flaky or "not ours".
+
+- **At least one related failure** → **STOP.** Show the full results with the error messages and, per failure, the check that made it related. Run no code review, generate no PR description, create no PR. Tell the developer to fix the code or the test and re-run `/iFacto.Pullrequest`. Do not offer to continue anyway.
+- **Only unrelated failures** → do not stop. Show the full results and the list of unrelated failures: per failure the codeunit (ID + name), the method, the first line of the error and the four checks that proved it. Then continue with Step 5 — do not ask for permission.
+- **The developer may make a failure stricter, never looser.** A developer who says an unrelated failure is related → treat it as related: **STOP**. A developer who says a related failure is unrelated → it stays related; the sort is never the developer's word.
+- **Never skip, disable or rewrite a test** to get past the gate, related or not. An unrelated failure is not a pass: it counts as failed in the PR.
 - **The run cannot complete** (`al` CLI missing, authentication fails after `--nocache`, codeunit not found on the server) → **STOP** with the reason. A run that did not complete is not a pass.
 - **Running as a subagent**: a subagent cannot publish or run tests. End the run and report to the caller that Step 4 must run in the developer's session.
 
 ### 4.3 In the PR
-`## Testing` carries one line after the attestation: `🧪 Automated tests: {n} test codeunits, {p} passed, 0 failed — sandbox {environmentName}`.
+`## Testing` carries one line after the attestation: `🧪 Automated tests: {n} test codeunits, {m} test methods: {p} passed, {f} failed — sandbox {environmentName}`. `{p}` and `{f}` count test methods; with failures, only unrelated ones can reach the PR.
+
+With unrelated failures, a second line follows: `⚠️ Failing tests unrelated to this change: {ID} "{codeunit name}".{method} — {first line of the error}; ...`. Every unrelated failure is named; when the list would push the description over its limit, drop the error texts, never a failure. Repeat the list in your final message to the developer after the PR is created, so it stays in view until someone fixes those tests.
 
 ## Step 5: Code Review (MANDATORY GATE)
 
@@ -235,7 +259,7 @@ Report which policies are pending and who must vote — never infer approval sta
 - Under 3800 characters (verify before creating PR)
 - No placeholder/simulated content
 - Accurate test state representation
-- On a SaaS sandbox: every test codeunit passed on the final code (Step 4); a failing test means no PR
+- On a SaaS sandbox: every test codeunit ran on the final code (Step 4); a related failure means no PR, an unrelated failure is listed in `## Testing`
 - Code review (Step 5) run on the final code, recommendation `approve` or every `fix` finding fixed or listed with a reason
 - Functional test attestation present in the PR (and in Jira when a Jira issue exists) — confirmed by the developer, never by the agent; in a repository without an AL app, the 6.0 not-applicable line instead
 - Honest architecture ratings (not everything is 5 stars)

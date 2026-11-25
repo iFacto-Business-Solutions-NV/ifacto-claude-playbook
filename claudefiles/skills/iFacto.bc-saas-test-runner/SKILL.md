@@ -43,6 +43,7 @@ Key Options:
   --tenant <tenantId>        Tenant ID for multi-tenant environments
   --authentication <method>  'AAD' (default)
   --nocache                  Force re-authentication (bypass cached tokens)
+  --raw                      Raw server log + text summary instead of the default structured JSON
 ```
 
 The CLI also accepts `--server` / `--serverinstance` / `--authentication Windows` for OnPrem. **Do not use them** — this skill does not run OnPrem tests.
@@ -93,7 +94,7 @@ Determine what to run based on user input:
 | Single codeunit name | Resolve the numeric ID from the workspace, then run |
 | Multiple codeunit IDs/names | One `al runtests --testgroups` call for all of them (Step 3) |
 | Specific test method | Use `--testmethods <methodName>` |
-| `/iFacto.Pullrequest` Step 4 (the PR test gate) | Every test codeunit in the workspace (`Subtype = Test`), each run with all methods — do not ask. Any FAIL or ERROR is a hard stop for the PR |
+| `/iFacto.Pullrequest` Step 4 (the PR test gate) | Every test codeunit in the workspace (`Subtype = Test`), each run with all methods — do not ask. Report every FAIL or ERROR with its error message and call stack: the PR gate sorts them into related (a hard stop for the PR) and unrelated (listed in the PR) |
 | No input / "all" (outside the PR gate) | Ask with `AskUserQuestion` — running all codeunits is not supported in a single call. Offer the 3 test codeunits most likely meant (the ones touched by the current change, or the most recently modified in the workspace), each labelled with ID + name, and let "Other" take a codeunit you did not list |
 
 If a codeunit name cannot be resolved to an ID in the workspace, warn the user and skip it — do not abort.
@@ -143,6 +144,7 @@ Parse the CLI output for per-method results. The output includes:
 - Individual test method names
 - Result per method: PASS / FAIL / ERROR
 - Error messages for failures
+- The call stack of each failure, when the output carries one. For the `/iFacto.Pullrequest` gate: a failure without a call stack in the JSON output → run that codeunit once more with `--raw` and take the stack from the server log; still none → report the failure without a stack (the gate then counts it as related)
 
 If authentication fails with a cached token, retry with `--nocache` to force re-authentication.
 

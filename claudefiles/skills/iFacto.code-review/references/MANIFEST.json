@@ -1,10 +1,10 @@
 {
   "source": "CodeReview Nexus",
   "repo": "CodeReviewBrain",
-  "nexusCommit": "ddf4b51",
-  "exportedAt": "2026-10-23T12:54:29+00:00",
-  "rules": 43,
-  "exceptions": 11,
+  "nexusCommit": "a014f3b3",
+  "exportedAt": "2026-11-25T15:50:46+00:00",
+  "rules": 47,
+  "exceptions": 14,
   "skipped": {
     "rules": [],
     "exceptions": []
@@ -21,7 +21,10 @@
     "clean-single-object-per-file",
     "clean-tests-for-business-logic",
     "dependencies-application-test-library",
+    "dependencies-replace-tests-testlibraries",
+    "deps-app-json-dependency-downloadable-from-nuget",
     "deps-app-json-dependency-needs-nuget-json",
+    "deps-ifacto-dependency-release-version-aligned",
     "deps-nuget-json-offerings-only",
     "deps-nuget-offerings-in-updateappsourceapps",
     "design-api-columns-are-a-contract",
@@ -38,6 +41,7 @@
     "design-standard-controls-before-control-addin",
     "design-table-logic-in-meth-codeunit",
     "design-upgrade-codeunit-for-install-data",
+    "design-upgrade-procedure-always-upgrade-tag",
     "perf-external-calls-via-page-background-task",
     "perf-job-queue-touch-each-record-once",
     "perf-no-rereading-loop-temp-via-integer",
@@ -59,13 +63,16 @@
     "exc-clean-tests-for-business-logic-install-codeunits",
     "exc-clean-tests-for-business-logic-rhe-caption-codeunits",
     "exc-deps-nuget-json-offerings-only-third-party-apps",
+    "exc-design-meth-takes-data-as-parameters-public-signature-frozen",
     "exc-design-reference-lines-by-systemid-transient-scan-buffer",
     "exc-design-table-logic-validation-on-table-is-allowed",
     "exc-no-finding-for-analyzer-required-overflow-guards",
     "exc-no-finding-for-dataclassification-on-obsoleted-fields",
     "exc-no-finding-for-manual-test-coverage",
     "exc-no-finding-for-missing-telemetry",
-    "exc-no-finding-for-translation-content"
+    "exc-no-finding-for-translation-content",
+    "exc-perm-admin-and-user-pair-agent-identity-set",
+    "exc-testing-manual-subscriber-bind-unbind-licence-double"
   ],
   "target": "BCCompanyGuidelines"
 }

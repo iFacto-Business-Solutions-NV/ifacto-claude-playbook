@@ -109,7 +109,7 @@ pageextension 50103 "Customer Card Ext" extends "Customer Card"
 ```
 
 ## clean-field-tooltip-on-table-field
-_category: clean · severity: should-fix · confidence: 7 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/ui/ifacto-table-field-tooltip-is-canonical-description.md) / waldo / 2026-09-08_
+_category: clean · severity: should-fix · confidence: 14 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/ui/ifacto-table-field-tooltip-is-canonical-description.md) / waldo / 2026-09-08_
 
 ### Rule
 A field's `ToolTip` is declared once on the table or tableextension field and says more than the caption; page controls, report and query columns declare no tooltip of their own.
@@ -183,7 +183,7 @@ if IsGUI then Report.RunModal(…) else Report.Run(…, false, false, RecVar); j
 ```
 
 ## clean-no-modify-after-insert
-_category: clean · severity: nit · confidence: 2 · scope: global · origin: a customer PR / harvested / 2026-09-08_
+_category: clean · severity: nit · confidence: 3 · scope: global · origin: a customer PR / harvested / 2026-09-08_
 
 ### Rule
 Do not call `Modify()` on a record right after `Insert()`; set all fields before the insert.
@@ -202,7 +202,7 @@ FADeprBook."Depreciation Starting Date" := StartDate; FADeprBook.Insert(true);
 ```
 
 ## clean-no-ps1-test-scripts-in-app
-_category: clean · severity: should-fix · confidence: 0 · scope: global · origin: DevOps Templates AICodeReview/Rules/ifacto-company-rules.md @88f1359 (CI AI Code Review guidelines) / waldo / 2026-10-07_
+_category: clean · severity: should-fix · confidence: 2 · scope: global · origin: DevOps Templates AICodeReview/Rules/ifacto-company-rules.md @88f1359 (CI AI Code Review guidelines) / waldo / 2026-10-07_
 
 ### Rule
 A PowerShell test script (`.ps1`) lives under `Test/`, never under `App/`.
@@ -277,7 +277,7 @@ codeunit 50134 "Sales Line Batch Processor"
 ```
 
 ## clean-pte-suffix-on-tableextension-members
-_category: clean · severity: should-fix · confidence: 0 · scope: global · origin: DevOps Templates AICodeReview/Rules/ifacto-company-rules.md @88f1359 (CI AI Code Review guidelines) / waldo / 2026-10-07_
+_category: clean · severity: should-fix · confidence: 1 · scope: global · origin: DevOps Templates AICodeReview/Rules/ifacto-company-rules.md @88f1359 (CI AI Code Review guidelines) / waldo / 2026-10-07_
 
 ### Rule
 In a PTE app (object ids 50000..99999), every new field and every new procedure on a tableextension carries the suffix `PTE`, exact case.
@@ -381,7 +381,7 @@ codeunit 50126 "Mail Queue Processor"
 ```
 
 ## clean-tests-for-business-logic
-_category: clean · severity: should-fix · confidence: 5 · scope: global · origin: a customer PR, a customer PR / harvested / 2026-09-08_
+_category: clean · severity: should-fix · confidence: 8 · scope: global · origin: a customer PR, a customer PR / harvested / 2026-09-08_
 
 ### Rule
 A PR that adds or changes business logic includes test codeunits covering that logic.
@@ -402,7 +402,7 @@ Test codeunit in Test/ exercising the new routine (happy path + the error path t
 ```
 
 ## dependencies-application-test-library
-_category: dependencies · severity: should-fix · confidence: 0 · scope: global · origin: Aerts commit ceafc3ff / gunter / 2026-10-19_
+_category: dependencies · severity: should-fix · confidence: 1 · scope: global · origin: Aerts commit ceafc3ff / gunter / 2026-10-19_
 
 ### Rule
 A test app depends on Microsoft's `Application Test Library` (d852d5d2-a39d-4179-baeb-f99a19e32510), never on `Tests-TestLibraries` or on the separate libraries it replaces (`Library Assert`, `Any`, `Library Variable Storage`, `System Application Test Library`).
@@ -424,6 +424,56 @@ The Application Test Library bundles Microsoft's test libraries into one depende
 // Good
 { "id": "d852d5d2-a39d-4179-baeb-f99a19e32510", "publisher": "Microsoft", "name": "Application Test Library", "version": "25.2.0.0" },
 { "id": "23de40a6-dfe8-4f80-80db-d70f83ce8caf", "publisher": "Microsoft", "name": "Test Runner", "version": "25.2.0.0" }
+```
+
+## dependencies-replace-tests-testlibraries
+_category: dependencies · severity: should-fix · confidence: 5 · scope: global · origin: PR a customer PR / gunter / 2026-10-23_
+
+### Rule
+A test app never depends on Microsoft's `Tests-TestLibraries`: replace it with `Application Test Library` (Microsoft) and, when a library codeunit the tests use is not in Application Test Library, add `iFacto Test Libraries` as an app.json dependency. In iFactoCustomers repos, never add iFacto Test Libraries to `nuget.json`: the Offerings carry it.
+
+### Rationale
+`Tests-TestLibraries` is the old catch-all Microsoft test app; iFacto test apps converge on `Application Test Library`. Library functions that only Tests-TestLibraries had (e.g. `Library - ERM`, `Library - Purchase`, `Library - Report Dataset`) are provided by iFacto Test Libraries. iFacto Test Libraries ships inside every iFacto Offering, so it resolves through the Offerings already in `nuget.json` - an individual nuget entry for it is redundant and breaks the Offerings-only convention (gunter, 2026-10-23).
+
+**Detect:** an `app.json` whose `dependencies` the diff adds or keeps with `"name": "Tests-TestLibraries"` (id 5d86850b-0d76-4eca-bd7b-951ad998e997); or, in an iFactoCustomers repo, a `nuget.json` the diff changes to add a package id containing `iFactoTestLibraries` / b4edb489-6a1c-4357-b33b-764cfe786f7e.
+**Never a finding:** an `iFacto Test Libraries` (b4edb489-6a1c-4357-b33b-764cfe786f7e) dependency in a test app's `app.json` - that is the intended replacement; an `app.json` / `nuget.json` the diff does not touch; a nuget entry that came in by merging the target branch; an `iFacto Test Libraries` package in `nuget.json` of an iFactoApps repo (product apps declare it individually; the Offerings-only convention is for customer repos - gunter, 2026-11-16, PR iFactoApps-8582).
+
+### Good / Bad
+```json
+// Bad - Test/app.json
+{ "id": "5d86850b-0d76-4eca-bd7b-951ad998e997", "publisher": "Microsoft", "name": "Tests-TestLibraries", "version": "25.2.0.0" }
+// Bad - nuget.json
+"iFactoBusinessSolutionsNV.iFactoTestLibraries.b4edb489-6a1c-4357-b33b-764cfe786f7e"
+```
+```json
+// Good - Test/app.json; nuget.json unchanged (the Offerings already carry iFacto Test Libraries)
+{ "id": "d852d5d2-a39d-4179-baeb-f99a19e32510", "publisher": "Microsoft", "name": "Application Test Library", "version": "25.2.0.0" },
+{ "id": "b4edb489-6a1c-4357-b33b-764cfe786f7e", "publisher": "iFacto Business Solutions NV", "name": "iFacto Test Libraries", "version": "<current>" }
+```
+
+## deps-app-json-dependency-downloadable-from-nuget
+_category: dependencies · severity: blocking · confidence: 1 · scope: global · origin: Defrancq commit 8c4d816 (W1/App/app.json, "...Logistics Carrier" -> "...Carrie") / gunter / 2026-11-09_
+
+### Rule
+Every dependency added or changed in `app.json` names the app exactly as it is published, so the build can download it from the feed in `nuget.json`: `id`, `name` and `publisher` match the app that `id` resolves to, and the package id built from them exists on that feed.
+
+### Rationale
+The pipeline downloads dependencies from the feed in `nuget*.json` (`Types[].feeds[].feed`, e.g. `https://nuget.ifacto.be`) using package ids `<publisher>.<name>.<id>` with spaces and punctuation removed (`iFactoBusinessSolutionsNV.DistriSalesandPurchase.49512c33-…`; `NVisionCommerceSolutionsBV.Commerce365forMagento.6eeb7693-…` for the publisher "NVision Commerce Solutions B.V."). A misspelled name or publisher gives a package that does not exist: the first build fails at download in every consumer, and the cause is a one-letter difference that is hard to see in a diff and hard to find afterwards. Defrancq commit 8c4d816 changed `Distri Sales and Purchase Logistics Carrier` (id 8dd53d5c-…, repo LCSP) into `Distri Sales and Purchase Logistics Carrie`. `deps-app-json-dependency-needs-nuget-json` asks that the dependency is covered; this rule asks that it can actually be fetched.
+
+**Detect:** for each entry added or edited in the `dependencies` array of `app.json` (an unchanged entry is never checked):
+1. **Name check** (always possible when the dependency resolved in context): `name` and `publisher` equal the `name` and `publisher` in the `app.json` of the app that `id` resolves to (app index / dependency source, the bundle's "dependencies resolved" list). Any difference, one character or a case difference included, is a finding. An `id` that resolves to no app is a finding too, except for Microsoft apps.
+2. **Feed check** (only apps the build downloads from nuget; not Microsoft apps, which resolve through symbols): derive the package id from `publisher`, `name` and `id`, read the feed URL from every `nuget*.json` in the repo (`nuget.json`, `nuget.W1.json`, `nuget.BE.json`, ...; `Types[].feeds[].feed`), and ask the feed whether the package exists. Not found is a finding. Feed unreachable, or the package-id formula unconfirmed: report "feed not checked", never "found" and never a finding on that basis alone.
+
+**Never a finding:** an unchanged dependency; a Microsoft app; a version-only change where `id`, `name` and `publisher` still match the app.
+
+### Good / Bad
+```al
+// Bad - id 8dd53d5c-… is published as "Distri Sales and Purchase Logistics Carrier"
+{ "id": "8dd53d5c-7659-47a6-a10d-71b912084283", "name": "Distri Sales and Purchase Logistics Carrie", "publisher": "iFacto Business Solutions NV", "version": "26.2.0.0" }
+```
+```al
+// Good
+{ "id": "8dd53d5c-7659-47a6-a10d-71b912084283", "name": "Distri Sales and Purchase Logistics Carrier", "publisher": "iFacto Business Solutions NV", "version": "26.2.0.0" }
 ```
 
 ## deps-app-json-dependency-needs-nuget-json
@@ -454,8 +504,35 @@ Modified: App/app.json      (added dependency "Distri Logistics Carrier")
 (nuget.json unchanged: the Offering "Distri Build" listed there already contains it)
 ```
 
+## deps-ifacto-dependency-release-version-aligned
+_category: dependencies · severity: should-fix · confidence: 1 · scope: global · origin: a customer PR (Beliving, FURN-2439) / gunter / 2026-11-24_
+
+### Rule
+Every `iFacto Business Solutions NV` dependency in an `app.json` is pinned to a release version `<major>.<minor>.0.0`, and all of them - across every `app.json` in the repo (App, Test, ...) - carry the same version: raising one means raising all.
+
+### Rationale
+iFacto Business Solutions apps ship as one release line. A dependency version is a minimum; a build-specific minimum (`28.4.202640.0`) on one app while the rest stay at `26.1.0.0` demands a newer release of that single app than of the suite it belongs to, so the environment has to run a mixed release or the install fails on that one app. A build number also ties the customer app to one specific build instead of any build of the release.
+
+**Detect:** for each `app.json` the PR changes, take the dependencies with `publisher` `iFacto Business Solutions NV`, leaving out the repo's own apps (ids of any `app.json` in the same repo - e.g. Beliving's Test depends on `LEGIO` 1.0.0.0). Compare them with each other and with those in the repo's other `app.json` files (unchanged ones included, read from source). A finding when the diff introduces:
+1. a version whose build or revision is not `0` (`28.4.202640.0`, `26.1.1234.0`), or
+2. a version that differs from the other iFacto Business Solutions dependencies (one raised to `26.2.0.0` while the rest stay `26.1.0.0`, or App and Test out of step).
+
+**Never a finding:** Microsoft or third-party publishers (Continia `26.2.0.290331`); the repo's own apps; a mismatch already on the target branch that the PR does not touch (one line under `## Notes` instead).
+
+### Good / Bad
+```al
+// Bad - one iFacto app on a build version, the rest on 26.1.0.0
+{ "name": "iFacto Financials (Belgium)", "publisher": "iFacto Business Solutions NV", "version": "28.4.202640.0" }
+{ "name": "Distri Sales and Purchase App", "publisher": "iFacto Business Solutions NV", "version": "26.1.0.0" }
+```
+```al
+// Good - release versions, all equal, in App/app.json and Test/app.json alike
+{ "name": "iFacto Financials (Belgium)", "publisher": "iFacto Business Solutions NV", "version": "26.1.0.0" }
+{ "name": "Distri Sales and Purchase App", "publisher": "iFacto Business Solutions NV", "version": "26.1.0.0" }
+```
+
 ## deps-nuget-json-offerings-only
-_category: dependencies · severity: blocking · confidence: 2 · scope: global · origin: a customer PR, a customer PR / harvested / 2026-09-08_
+_category: dependencies · severity: blocking · confidence: 3 · scope: global · origin: a customer PR, a customer PR / harvested / 2026-09-08_
 
 ### Rule
 A customer repository's `nuget.json` lists only Offerings (Distri offering packages), never individual apps.
@@ -537,7 +614,7 @@ enum "RHE Default Footer Type" implements "IFooterType" { Extensible = true; val
 ```
 
 ## design-flowfield-for-derived-values
-_category: design · severity: should-fix · confidence: 2 · scope: global · origin: a customer PR, a customer PR / harvested / 2026-09-08_
+_category: design · severity: should-fix · confidence: 3 · scope: global · origin: a customer PR, a customer PR / harvested / 2026-09-08_
 
 ### Rule
 A value derivable from other data is a FlowField; a stored copy requires a stated reason and an upgrade codeunit that fills existing records.
@@ -556,7 +633,7 @@ field(50004; "Vendor Name PTE"; Text[100]) { FieldClass = FlowField; CalcFormula
 ```
 
 ## design-his-mirror-document-fields
-_category: design · severity: should-fix · confidence: 4 · scope: global · origin: iFactoApps a customer PR, a customer PR, a customer PR / harvested / 2026-09-08_
+_category: design · severity: should-fix · confidence: 5 · scope: global · origin: iFactoApps a customer PR, a customer PR, a customer PR / harvested / 2026-09-08_
 
 ### Rule
 In an app that depends on a Distri app, a field added to a sales or purchase document table (Header/Line, including table extensions) is also added to the matching HIS history table.
@@ -602,7 +679,7 @@ Procedure on the table (or a Meth codeunit) with `var TempSalesLine: Record "Sal
 ```
 
 ## design-meth-called-only-from-table
-_category: design · severity: should-fix · confidence: 8 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/style/ifacto-meth-codeunit-table-only-caller.md) / waldo / 2026-09-08_
+_category: design · severity: should-fix · confidence: 10 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/style/ifacto-meth-codeunit-table-only-caller.md) / waldo / 2026-09-08_
 
 ### Rule
 A Meth codeunit is declared and invoked only from the public procedure of its own source table; pages, reports and other codeunits call the table procedure.
@@ -655,7 +732,7 @@ page 50124 "Customer Score Card"
 ```
 
 ## design-meth-single-public-procedure
-_category: design · severity: should-fix · confidence: 3 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/style/ifacto-meth-codeunit-single-public-procedure.md) / waldo / 2026-09-08_
+_category: design · severity: should-fix · confidence: 5 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/style/ifacto-meth-codeunit-single-public-procedure.md) / waldo / 2026-09-08_
 
 ### Rule
 A Meth codeunit exposes exactly one public procedure, wrapped in `OnBefore`/`OnAfter` integration events with an `IsHandled` guard; every helper is `local`.
@@ -708,7 +785,7 @@ codeunit 50122 "Customer CalculateScore Meth"
 ```
 
 ## design-meth-takes-data-as-parameters
-_category: design · severity: should-fix · confidence: 14 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/testing/ifacto-meth-takes-data-as-parameter-not-lookup.md) / waldo / 2026-09-08_
+_category: design · severity: should-fix · confidence: 28 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/testing/ifacto-meth-takes-data-as-parameter-not-lookup.md) / waldo / 2026-09-08_
 
 ### Rule
 A Meth procedure receives every record and value it needs as parameters; it does not `Get` its setup, `SetRange`/`FindSet` its own lines or `CalcFields` inside the unit.
@@ -792,7 +869,7 @@ pageextension 50100 "Item Card Ext PTE" extends "Item Card" { }
 ```
 
 ## design-no-singleinstance-cache-across-posting
-_category: design · severity: should-fix · confidence: 1 · scope: global · origin: iFactoApps a customer PR / harvested / 2026-09-08_
+_category: design · severity: should-fix · confidence: 2 · scope: global · origin: iFactoApps a customer PR / harvested / 2026-09-08_
 
 ### Rule
 Values needed later in a posting flow are carried on the document (extra fields on Sales Header transferred in CU 80 subscribers), not in a SingleInstance cache codeunit.
@@ -849,7 +926,7 @@ page 2036712 "RHE Report Footer Image": field("Footer Image"; Rec."Footer Image"
 ```
 
 ## design-table-logic-in-meth-codeunit
-_category: design · severity: should-fix · confidence: 3 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/style/ifacto-meth-codeunit-business-logic.md) / waldo / 2026-09-08_
+_category: design · severity: should-fix · confidence: 11 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/style/ifacto-meth-codeunit-business-logic.md) / waldo / 2026-09-08_
 
 ### Rule
 Table triggers and table procedures contain no business logic; they delegate to a `<Table Name> <Purpose> Meth` codeunit.
@@ -902,7 +979,7 @@ table 50120 "Customer Score Setup"
 ```
 
 ## design-upgrade-codeunit-for-install-data
-_category: design · severity: should-fix · confidence: 1 · scope: global · origin: a customer PR / harvested / 2026-09-08_
+_category: design · severity: should-fix · confidence: 2 · scope: global · origin: a customer PR / harvested / 2026-09-08_
 
 ### Rule
 Data registered by the install codeunit (captions, default setup) is also registered by the upgrade codeunit under an upgrade tag, so existing tenants receive it.
@@ -920,6 +997,38 @@ RegisterSalesProformaExportCaption added to the install codeunit only.
 ```al
 // Good
 Same registration in TimstorUpgradePTE with its own upgrade tag, following the existing UpdateGrossTotalAmountCaption pattern.
+```
+
+## design-upgrade-procedure-always-upgrade-tag
+_category: design · severity: should-fix · confidence: 0 · scope: global · origin: a customer PR / Gunter Peeters / 2026-11-23_
+
+### Rule
+Every procedure the Upgrade codeunit runs (`OnUpgradePerCompany` / `OnUpgradePerDatabase`) is guarded by `HasUpgradeTag` / `SetUpgradeTag`, and its tag is registered in `OnGetPerCompanyUpgradeTags` / `OnGetPerDatabaseUpgradeTags`; an upgrade step without a tag is never acceptable.
+
+### Rationale
+The tag makes the step one-time. Without it the step runs again on every deployment and overwrites whatever iFacto Environments, an admin or the customer changed in the meantime. "The step is idempotent" and "the environment might change the state later" are not reasons to skip the tag: idempotent means the second run does no harm to the same state, not that it leaves a later decision alone.
+
+**Detect:** a new procedure called from the upgrade triggers (directly or through the Install codeunit's dispatch) with no `HasUpgradeTag` guard, or a comment such as "no upgrade tag on purpose". An author's explanation of the omission is a finding, not an exception, and is not "a devlead decision" to hand back to the author. **Never a finding:** an install-only procedure that the upgrade codeunit does not call.
+
+### Good / Bad
+```al
+// Bad
+procedure EnableConcurrentInvtPosting_VVVR1386()
+begin
+    // No upgrade tag on purpose: idempotent by state.
+    ENVIFeaturesMgt.EnableFeature(ConcurrentInvtPostingFeatureTok);
+end;
+```
+```al
+// Good
+procedure EnableConcurrentInvtPosting_VVVR1386()
+begin
+    if UpgradeTag.HasUpgradeTag(ConcurrentInvtPostingLbl) then
+        exit;
+    ENVIFeaturesMgt.EnableFeature(ConcurrentInvtPostingFeatureTok);
+    UpgradeTag.SetUpgradeTag(ConcurrentInvtPostingLbl);
+end;
+// ...and ConcurrentInvtPostingLbl added in OnGetPerCompanyUpgradeTags.
 ```
 
 ## perf-external-calls-via-page-background-task
@@ -999,7 +1108,7 @@ Clear(SalesLine); SalesLine.ReadIsolation := IsolationLevel::ReadUncommitted; Sa
 ```
 
 ## perf-setloadfields-on-every-read
-_category: performance · severity: should-fix · confidence: 6 · scope: global · origin: a customer PR / harvested / 2026-09-08_
+_category: performance · severity: should-fix · confidence: 7 · scope: global · origin: a customer PR / harvested / 2026-09-08_
 
 ### Rule
 Every read operation on a record (`Get`, `Find`, `FindFirst`, `FindLast`, `FindSet`, `Next` loops) is preceded by `SetLoadFields` naming the fields the code actually uses.
@@ -1126,7 +1235,7 @@ permissionset 50101 "Rental User"
 ```
 
 ## perm-setup-table-inherentpermissions-rx
-_category: permissions · severity: should-fix · confidence: 1 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/security/ifacto-setup-table-inherentpermissions-rx.md) / waldo / 2026-09-08_
+_category: permissions · severity: should-fix · confidence: 3 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/security/ifacto-setup-table-inherentpermissions-rx.md) / waldo / 2026-09-08_
 
 ### Rule
 Every setup (configuration/singleton) table declares `InherentPermissions = RX;`, in addition to its lines in both permission sets.
@@ -1181,7 +1290,7 @@ table 50100 "Rental Setup"
 ```
 
 ## perm-tabledata-only
-_category: permissions · severity: should-fix · confidence: 4 · scope: global · origin: a customer PR, a customer PR / harvested / 2026-09-08_
+_category: permissions · severity: should-fix · confidence: 6 · scope: global · origin: a customer PR, a customer PR / harvested / 2026-09-08_
 
 ### Rule
 Permission sets grant `tabledata` permissions only; they do not list codeunits, pages, reports or other objects individually.
@@ -1431,7 +1540,7 @@ assert.AreEqual(1, TransportLine.Count(), 'Only the Shipped carrier may become a
 ```
 
 ## testing-manual-subscriber-bind-unbind
-_category: testing · severity: should-fix · confidence: 0 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/testing/ifacto-manual-subscriber-doubles-bind-unbind.md) / waldo / 2026-09-08_
+_category: testing · severity: should-fix · confidence: 2 · scope: global · origin: iFacto company standard (BCQuality custom/knowledge/testing/ifacto-manual-subscriber-doubles-bind-unbind.md) / waldo / 2026-09-08_
 
 ### Rule
 A subscriber double declares `EventSubscriberInstance = Manual`, and every `BindSubscription` in a test has a matching `UnbindSubscription` on every code path.

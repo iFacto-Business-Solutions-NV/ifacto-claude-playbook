@@ -136,11 +136,21 @@ scope is routinely refined, reversed or narrowed in the comments, QA feedback la
 superseding PRs are announced there. Newest intent wins; say so when the thread reversed an
 earlier decision.
 
-- Preferred: the Jira MCP tool `jira_get` on `/rest/api/2/issue/<KEY>` (v2, not v3: v2 returns
-  description and comments as plain text) with
-  `fields=summary,description,status,issuetype,comment,subtasks,issuelinks,parent`.
-- Fallback: the Atlassian Rovo connector's `getJiraIssue` with `cloudId: ifacto.atlassian.net`
-  and the same fields.
+- Read Jira through the `atlassian` server (Atlassian's Rovo MCP, part of the `ifacto` plugin;
+  the tool names carry that server's prefix, find them with a tool search on `getJiraIssue`).
+  Two calls per key, both with `cloudId: ifacto.atlassian.net`:
+  1. `getJiraIssue` with `issueIdOrKey: <KEY>`,
+     `fields: ["summary","description","status","issuetype","subtasks","issuelinks","parent"]`
+     and `fieldsByKeys: true`. It gives the issue itself; of the comments it reports at most a
+     count. Do not ask for `view: evidence` here: that view repeats the comment thread and adds
+     every attachment record.
+  2. `listJiraIssueComments` with `issueIdOrKey: <KEY>`: the comment bodies, 100 per page. Page
+     with `startAt` until `isLast` is true - a thread read halfway is a thread not read. When
+     the tool is not in the tool list, run it through `executeRead` (`name:
+     listJiraIssueComments`, `cloudId` beside `name`, `inputs: {"issueIdOrKey": "<KEY>"}`).
+- The server lists no tools or answers that it needs authentication: say that the developer has
+  to run `/mcp` and authenticate `atlassian` once with their own Atlassian account, and carry on
+  as "no Jira access". There is no second Jira tool to fall back on.
 - No Jira access at all: ask the user to paste the issue, or review without it and say so in
   the context line. **Never invent a requirement.** A key that does not resolve is reported as
   such, and a code-like token that happens to match the pattern (an ECF message code, an error

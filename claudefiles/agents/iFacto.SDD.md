@@ -413,14 +413,14 @@ If either project reports unresolved symbols or missing packages after reverting
    - Change a condition (e.g., `>` → `>=`, `=` → `<>`, flip a boolean)
    - Remove or comment out a key line of business logic
    - Alter a return value or a calculated result
-3. Build, then publish once — the mutations change the App alone, so publish the App ("Publish only what changed", Step 4): `ms-dynamics-smb.al/al_build` → `ms-dynamics-smb.al/al_publish` → then the `iFacto.bc-saas-test-runner` skill — use the same test scope (codeunit ID(s) and their methods) from Step 5
+3. Build, then publish once — the mutations change the App alone, so publish the App ("Publish only what changed", Step 4): `ms-dynamics-smb.al/al_build` → `ms-dynamics-smb.al/al_publish` → then the `iFacto.bc-saas-test-runner` skill (record `source`: `iFacto.SDD Mutate (mutated)`) — use the same test scope (codeunit ID(s) and their methods) from Step 5
 4. **Expected outcome:** ALL scoped tests FAIL (each mutation should be covered by at least one test)
 5. If any scoped test still passes after all mutations are applied: that code path is uncovered — note it and add a test for it, then re-enter the GREEN phase for that new test before continuing
 6. **Revert ALL mutations** at once
 
 After reverting all mutations:
 - Rebuild and publish the App: `ms-dynamics-smb.al/al_build` → `ms-dynamics-smb.al/al_publish` — the sandbox still runs the mutated build
-- Run tests one final time via the `iFacto.bc-saas-test-runner` skill to confirm all scoped tests are GREEN again
+- Run tests one final time via the `iFacto.bc-saas-test-runner` skill (record `source`: `iFacto.SDD Mutate (reverted)`) to confirm all scoped tests are GREEN again
 
 > ✅ MUTATE phase complete when: all mutations applied together caused all scoped tests to FAIL, all mutations are reverted in one step, and all scoped tests PASS again.
 

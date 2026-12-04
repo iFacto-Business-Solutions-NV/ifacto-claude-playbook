@@ -172,13 +172,57 @@ Overall: ✅ ALL PASS / ❌ FAILURES DETECTED
 
 For failures, include the full error message from the CLI output.
 
+### Step 6: Record the Run
+
+After every run — passed, failed, or broken off — record it, so a later `/iFacto.Pullrequest` can state the last known test state. Do not ask; it takes one file write.
+
+- **Where:** the path `git rev-parse --path-format=absolute --git-path ifacto/last-test-run.json` prints — absolute, so writer and reader find the same file from any folder (`App/`, `Test/`, the repository root). Never the relative form: it resolves against the current folder. It lies inside the git directory, so it is never committed and never shows up in `git status`; create the `ifacto` folder when it is missing. Outside a git repository → no record.
+- **What:** one JSON object, keyed by the branch name (`git branch --show-current`; empty on a detached HEAD → no record), each branch holding up to three runs. Keep the other branches' entries. A broken-off or partial run never wipes out the last full result:
+  - `lastAttempt` — replaced by **every** run, broken off or not;
+  - `lastCompleted` — replaced by every run with `"completed": true`, any scope;
+  - `lastFull` — replaced only by a completed run with `"scope": "all"`.
+  - A run with source `iFacto.SDD Mutate (mutated)` tested deliberately broken code: it replaces `lastAttempt` only, never `lastCompleted` or `lastFull`.
+
+```json
+{
+  "feature/ABC-123-credit-limit": {
+    "lastFull":      { "...": "a run, as below" },
+    "lastCompleted": { "...": "a run, as below" },
+    "lastAttempt": {
+      "date": "2026-12-02T14:05:00Z",
+      "commit": "<full HEAD sha>",
+      "dirty": true,
+      "sandbox": "<environmentName>",
+      "source": "iFacto.Pullrequest Step 4 | iFacto.SDD Red | iFacto.SDD Green | iFacto.SDD Mutate (mutated) | iFacto.SDD Mutate (reverted) | iFacto.bc-saas-test-runner",
+      "scope": "all | <x> of <n> test codeunits",
+      "completed": true,
+      "reason": "<why the run did not complete — only when completed is false>",
+      "codeunits": 4,
+      "passed": 37,
+      "failed": 1,
+      "failures": [
+        { "codeunit": "50120 \"Credit Limit Tests\"", "method": "BlockedCustomerCannotPost", "error": "<first line of the error>" }
+      ]
+    }
+  }
+}
+```
+
+- `date` is the current UTC time in ISO 8601 (`date -u +%Y-%m-%dT%H:%M:%SZ`; PowerShell `(Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')`) — the PR flow picks the most recent run by it.
+- `source` is the caller's step: the PR flow passes `iFacto.Pullrequest Step 4`, `iFacto.SDD` its phase — `iFacto.SDD Red`, `iFacto.SDD Green`, and in Mutate `iFacto.SDD Mutate (mutated)` for a run on deliberately broken code, `iFacto.SDD Mutate (reverted)` for the confirmation run after the revert; no caller step → `iFacto.bc-saas-test-runner`.
+- `scope` is `all` only when every test codeunit of the workspace ran **with all of its methods** — no `testMethods` in any `--testgroups` entry and no `--testmethods`. Otherwise `<x> of <n> test codeunits`, `<n>` counting every `.al` file with `Subtype = Test` in the workspace, plus `, selected methods` when any methods were filtered. A run over selected methods is never `all`, also when it touched every codeunit.
+- `dirty` is `true` when `git status --porcelain` lists any change: the run then tested code that is not in `commit`.
+- A run that broke off (authentication, codeunit not found) is recorded as `lastAttempt` with `"completed": false` and its reason — also when a STOP of Step 2 or later ends the procedure: record first, then stop. The Step 1 stops (environment, `al` CLI missing) are no run and leave the record alone.
+- Never put secrets, tokens or customer data beyond codeunit names and error first lines in the record.
+- Writing the record fails → mention it in one line and carry on; the record never stops a run.
+
 ## Failure Handling
 
 | Problem | Action |
 |---|---|
 | App not deployed | STOP — use `al-build-validation` skill to publish, then retry |
 | `al` CLI not found | STOP — provide install command (see Prerequisites) |
-| Authentication failure | Retry with `--nocache`; if still failing, ask user to re-authenticate manually |
+| Authentication failure | Retry with `--nocache`; if still failing, record the run (Step 6, `completed: false`), then ask user to re-authenticate manually |
 | Codeunit not found on server | Warn — app may not be deployed or codeunit ID is wrong |
 | First sandbox configuration targets QA | STOP — never run tests against or publish to QA, also when it is a Sandbox |
 | Production environment detected | STOP — do not run tests against production |

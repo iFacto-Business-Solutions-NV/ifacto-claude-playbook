@@ -14,13 +14,16 @@
 //         node dev-apps.mjs compare   --project App --project Test --list <file>
 //         node dev-apps.mjs uninstall --project App --project Test --ids <appId>[,<appId>] [--delete-data]
 //
-// login is what follows a "no-token": a device-code sign-in to the sandbox's tenant, after
-// which the default az account goes back to what it was. compare is the manual route when
+// login is what follows a "no-token": a browser sign-in to the sandbox's tenant (az opens the
+// browser, on Windows the account picker), after which the default az account goes back to
+// what it was. Never a device code: Conditional Access blocks that flow, so when az offers one
+// of its own (no browser: SSH, WSL, container) login stops and hands the developer the
+// command to run in their own terminal. compare is the manual route when
 // there is still no token: the developer copies the DEV extensions from Extension Management
 // ("Show and copy" — a JSON array with app ids) into <file>.
 //
-// Prints one JSON document on stdout; login prints one JSON object per line (the device code
-// while az waits, then the result). Exit 0 = done (read "status": clean, foreign, signed-in,
+// Prints one JSON document on stdout; login prints one JSON object per line ("browser" while az
+// waits for the developer, then the result). Exit 0 = done (read "status": clean, foreign, signed-in,
 // uninstalled), 1 = the sandbox could not be checked ("no-token": sign in with login, or check
 // it by hand with compare; "error") or an uninstall did not complete, 2 = usage error.
 
@@ -33,6 +36,8 @@ const BC_RESOURCE = 'https://api.businesscentral.dynamics.com';
 const BC_WEB = 'https://businesscentral.dynamics.com';
 const GUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TENANT = /^[A-Za-z0-9.-]+$/;
+// A browser sign-in has no expiry: without this az waits for ever on a closed tab.
+const LOGIN_TIMEOUT_MS = 10 * 60 * 1000;
 
 const USAGE = `Usage:
   node dev-apps.mjs check     --project <dir> [--project <dir>] [--launch <file>] [--company <name>]
@@ -391,9 +396,12 @@ export function azLogin(tenant) {
     return `az login${tenant ? ` --tenant ${tenant} --allow-no-subscriptions` : ''}`;
 }
 
-/** What login runs: a device-code sign-in works from an agent's shell, where az cannot open a browser. */
-export function azDeviceLogin(tenant) {
-    return `az login --use-device-code --allow-no-subscriptions${tenant ? ` --tenant ${tenant}` : ''} -o json`;
+/**
+ * What login runs: a browser sign-in. Never the device code flow: Conditional Access blocks it,
+ * so az's own fallback to it (no browser available) is caught in runLogin, not completed.
+ */
+export function azBrowserLogin(tenant) {
+    return `az login --allow-no-subscriptions${tenant ? ` --tenant ${tenant}` : ''} -o json`;
 }
 
 const firstLine = (err) => String(err?.stderr || err?.message || '').trim().split('\n')[0];
@@ -431,7 +439,7 @@ export function acquireToken(tenant, env = process.env, run = execSync) {
     if (env.BC_ACCESS_TOKEN?.trim()) { return env.BC_ACCESS_TOKEN.trim(); }
 
     const az = azWith(run);
-    const fix = `sign in with the account you publish with from VS Code — \`dev-apps.mjs login\` starts a device-code sign-in; in a terminal: \`${azLogin(tenant)}\` — then retry`;
+    const fix = `sign in with the account you publish with from VS Code — \`dev-apps.mjs login\` starts a browser sign-in; in your own terminal: \`${azLogin(tenant)}\` — then retry`;
     const fail = (detail) => {
         const missing = azMissing(detail);
         return new TokenError(missing
@@ -465,9 +473,10 @@ export function acquireToken(tenant, env = process.env, run = execSync) {
 /* ==================================================================== */
 
 /**
- * The prompt az prints on stderr for a device-code sign-in: "To sign in, use a web browser to
- * open the page <url> and enter the code <code> to authenticate." Entra words it, so `message`
- * carries it whole; `code` is null when the wording does not match.
+ * The prompt az prints on stderr when it falls back to a device code on its own: "To sign in,
+ * use a web browser to open the page <url> and enter the code <code> to authenticate." Entra
+ * words it, so `message` carries it whole; `code` is null when the wording does not match.
+ * login never hands this to the developer: it is the signal to stop (see classifyLoginLine).
  */
 export function parseDevicePrompt(line) {
     const message = String(line).replace(/\x1b\[[0-9;]*m/g, '').replace(/^WARNING:\s*/, '').trim();
@@ -476,23 +485,87 @@ export function parseDevicePrompt(line) {
     return { url, code: /\b[Cc]ode\s+([A-Z0-9]{6,})\b/.exec(message)?.[1] ?? null, message };
 }
 
-/** Run az and hand every stderr line to `onLine` as it comes: the device code is needed while az waits. */
-function streamAz(command, onLine, spawnImpl = spawn) {
+/**
+ * What a stderr line of `az login` says about the sign-in route:
+ *   'browser'    az opened the browser (macOS, Linux) or the account picker (Windows, WAM): wait.
+ *   'no-browser' MSAL found no browser to open (it prints the url and waits for ever): stop.
+ *   'device-code' az fell back to a device code (no browser: SSH, WSL, container, Codespaces): stop.
+ * The browser line is checked first: it points to the device code flow too and so also matches the device prompt.
+ */
+export function classifyLoginLine(line) {
+    const text = String(line).replace(/\x1b\[[0-9;]*m/g, '').replace(/^WARNING:\s*/, '').trim();
+    if (/Found no browser in current environment/i.test(text)) { return 'no-browser'; }
+    if (/web browser has been opened|Select the account you want to log in with/i.test(text)) { return 'browser'; }
+    // An error line with a link and the word "code" in it is not the prompt: it needs the code itself or the device page.
+    const prompt = parseDevicePrompt(text);
+    if (prompt && (prompt.code || /\/device(login)?\b/i.test(prompt.url))) { return 'device-code'; }
+    return null;
+}
+
+/** Stop az and what it started: on Windows `az` is a .cmd behind a shell, so killing the shell alone leaves az running. */
+function killTree(child, platform = process.platform, run = execSync) {
+    try {
+        if (platform === 'win32') { run(`taskkill /pid ${child.pid} /T /F`, { stdio: 'ignore' }); }
+        else { process.kill(-child.pid, 'SIGTERM'); }
+    } catch {
+        try { child.kill('SIGTERM'); } catch { /* already gone */ }
+    }
+}
+
+/**
+ * Run az and hand every stderr line to `onLine` as it comes. `onLine` returns a reason to stop
+ * az at once (the result then has `aborted: <reason>`). `timeoutMs` stops it as well: a browser
+ * sign-in has no expiry of its own, az waits for ever when the developer closes the tab. az runs in
+ * its own process group (detached), so Ctrl-C does not reach it: an interrupt of node stops az here,
+ * before a late sign-in in the tab that is still open can make the new account the default.
+ * Not covered: a SIGKILL of node (or of its process group), which no handler can catch; az then
+ * runs on without a timeout, and a sign-in in the tab that is still open makes that account the
+ * default az account. `az account set --subscription <id>` (thenRestoreDefault) puts it back.
+ */
+function streamAz(command, onLine, { spawnImpl = spawn, timeoutMs = LOGIN_TIMEOUT_MS, kill = killTree, signalTarget = process } = {}) {
     return new Promise((done) => {
-        const child = spawnImpl(command, { shell: true, stdio: ['ignore', 'pipe', 'pipe'] });
+        const child = spawnImpl(command, { shell: true, detached: process.platform !== 'win32', stdio: ['ignore', 'pipe', 'pipe'] });
         const lines = [];
         let stdout = '';
         let rest = '';
+        let finished = false;
+        let timer = null;
+        const signals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
+        const onSignal = () => {
+            kill(child);
+            finish({ code: -1, stdout, stderr: lines, aborted: 'interrupted' });
+            // No re-raise: runLogin still prints the report (and restores the default), then node ends by itself.
+            // The handlers are gone by then, so a second Ctrl-C ends node at once.
+        };
+        const handlers = signals.map((signal) => [signal, onSignal]);
+        const finish = (result) => {
+            if (finished) { return; }
+            finished = true;
+            clearTimeout(timer);
+            for (const [signal, handler] of handlers) { signalTarget.removeListener(signal, handler); }
+            done({ aborted: null, ...result });
+        };
+        for (const [signal, handler] of handlers) { signalTarget.on(signal, handler); }
+        const abort = (reason) => {
+            kill(child);
+            finish({ code: -1, stdout, stderr: lines, aborted: reason });
+        };
         const take = (chunk, final = false) => {
+            if (finished) { return; }
             rest += chunk;
             const parts = rest.split(/\r?\n/);
             rest = final ? '' : parts.pop();
-            for (const part of parts.filter((p) => p.trim())) { lines.push(part); onLine(part); }
+            for (const part of parts.filter((p) => p.trim())) {
+                lines.push(part);
+                const reason = onLine(part);
+                if (reason) { abort(reason); return; }
+            }
         };
+        timer = setTimeout(() => abort('timeout'), timeoutMs);
         child.stdout.on('data', (data) => { stdout += data; });
         child.stderr.on('data', (data) => take(String(data)));
-        child.on('error', (err) => done({ code: -1, stdout, stderr: [...lines, err.message] }));
-        child.on('close', (code) => { take('', true); done({ code, stdout, stderr: lines }); });
+        child.on('error', (err) => finish({ code: -1, stdout, stderr: [...lines, err.message] }));
+        child.on('close', (code) => { take('', true); finish({ code, stdout, stderr: lines }); });
     });
 }
 
@@ -592,16 +665,20 @@ export function runCompare(cfg) {
 }
 
 /**
- * No token: sign in with a device code. The developer opens the url and enters the code; this
- * waits until they have (az gives up after about 15 minutes), puts the default az account
- * back, and fetches the token the way check does. A failed sign-in ends in no-token without
- * `signIn`: the next step is the manual check, not another code.
+ * No token: sign in with the browser. az opens it (on Windows the account picker); this waits
+ * until the developer has signed in, puts the default az account back, and fetches the token
+ * the way check does. It never completes a device code: when az has no browser to open and
+ * offers one, az is stopped and the developer gets the command for their own terminal. The
+ * same goes for a sign-in that fails or is not finished within the timeout. All three end in
+ * no-token without `signIn`: the next step is the terminal, then the manual check, never
+ * another attempt from here.
  */
 export async function runLogin(cfg, deps = {}) {
     const sandbox = loadSandbox(cfg.projects, cfg.launch);
     const expected = expectedApps(cfg.projects);
     const az = azWith(deps.run ?? execSync);
     const emit = deps.emit ?? (() => {});
+    const timeoutMs = deps.loginTimeoutMs ?? LOGIN_TIMEOUT_MS;
     const noToken = (message, extra = {}) => Object.assign(new TokenError(message, { signIn: false }), { sandbox, expected, ...extra });
 
     let before = null;
@@ -617,19 +694,40 @@ export async function runLogin(cfg, deps = {}) {
     }
     const account = known.map((a) => a.user).filter(Boolean).join(' or ') || null;
 
-    let promptLine = null;
-    const login = await streamAz(azDeviceLogin(sandbox.tenant), (line) => {
-        const prompt = promptLine ? null : parseDevicePrompt(line);
-        if (!prompt) { return; }
-        promptLine = line;
-        emit({ status: 'device-code', ...prompt, account, environment: sandbox });
-    }, deps.spawn);
+    let browserSeen = false;
+    const login = await streamAz(azBrowserLogin(sandbox.tenant), (line) => {
+        const route = classifyLoginLine(line);
+        if (route === 'browser' && !browserSeen) {
+            browserSeen = true;
+            emit({ status: 'browser', account, timeoutMinutes: Math.ceil(timeoutMs / 60000), environment: sandbox });
+        }
+        return route === 'no-browser' || route === 'device-code' ? route : null;
+    }, { spawnImpl: deps.spawn, timeoutMs, kill: deps.kill, signalTarget: deps.signalTarget });
 
     // Also after a failed sign-in: az may have switched the default before it gave up.
     const defaultAccount = restoreDefault(before, az);
+    // What the developer runs in their own terminal; their login makes the new account the default, so the way back goes with it.
+    const terminal = {
+        terminalCommand: azLogin(sandbox.tenant),
+        ...(before && GUID.test(String(before.id)) ? { thenRestoreDefault: `az account set --subscription ${before.id}` } : {}),
+    };
+    if (login.aborted === 'no-browser' || login.aborted === 'device-code') {
+        throw noToken('az has no browser to open here (SSH, WSL, container or no desktop) and offered a device code instead. '
+            + 'Device code sign-in is blocked by Conditional Access, so it was stopped; sign in in your own terminal, on a machine that has a browser', { defaultAccount, reason: 'no-browser', ...terminal });
+    }
+    if (login.aborted === 'interrupted') {
+        throw noToken('the sign-in was interrupted; az was stopped', { defaultAccount, reason: 'interrupted', ...terminal });
+    }
+    if (login.aborted === 'timeout') {
+        throw noToken(`no sign-in within ${Math.ceil(timeoutMs / 60000)} minutes (the browser window was closed or never opened); az was stopped`, { defaultAccount, reason: 'timeout', ...terminal });
+    }
     if (login.code !== 0) {
-        const detail = login.stderr.filter((line) => line !== promptLine).at(-1)?.trim() ?? `az exited with ${login.code}`;
-        throw noToken(`the sign-in did not complete (${detail})`, { defaultAccount });
+        const detail = login.stderr.filter((line) => classifyLoginLine(line) === null).at(-1)?.trim() ?? `az exited with ${login.code}`;
+        // Windows: az uses the account picker (WAM), which may not open from an agent's shell.
+        const wam = /Accounts Control Operation/i.test(detail)
+            ? '; on Windows the account picker could not open from here: sign in in your own terminal (if that fails too: `az config set core.enable_broker_on_windows=false` makes az use the browser, for every az login)'
+            : '';
+        throw noToken(`the sign-in did not complete (${detail})${wam}`, { defaultAccount, reason: 'failed', ...terminal });
     }
     try {
         acquireToken(sandbox.tenant, deps.env, deps.run);
@@ -653,6 +751,9 @@ function noTokenReport(err) {
         extensionManagement: extensionManagementUrl(err.sandbox),
         expected: err.expected,
         ...(err.defaultAccount ? { defaultAccount: err.defaultAccount } : {}),
+        ...(err.reason ? { reason: err.reason } : {}),
+        ...(err.terminalCommand ? { terminalCommand: err.terminalCommand } : {}),
+        ...(err.thenRestoreDefault ? { thenRestoreDefault: err.thenRestoreDefault } : {}),
     };
 }
 
@@ -695,7 +796,7 @@ export async function runUninstall(cfg, deps = {}) {
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
     const write = deps.write ?? ((text) => process.stdout.write(text));
-    // login prints one object per line: the device code while az waits, then the result.
+    // login prints one object per line: "browser" while az waits for the developer, then the result.
     let perLine = false;
     const print = (doc) => write(`${perLine ? JSON.stringify(doc) : JSON.stringify(doc, null, 2)}\n`);
 

@@ -101,8 +101,11 @@ What unblocks it:
 4. **Read the body — only as far as the question needs.** `bcatlas_get_procedure_body` for one
    procedure or trigger; `bcatlas_get_object_source` only when the whole object matters.
 5. **Name unknown → search first.** `bcatlas_search(query, limit≤5)` by meaning, then continue
-   at step 1 with the strongest candidate. Prefer `microsoft-learn` (or the observatory,
-   if present) for *topics and docs*; the atlas search is for *code*.
+   at step 1 with the strongest candidate. For *topics, docs, features, APIs and setup*
+   use the `bc-observatory` server first (`bc_search`, the `bcobs-lookup` skill); it always
+   comes with the `ifacto` plugin. `microsoft-learn` only reads a Learn page the observatory
+   points to (`microsoft_docs_fetch`), or answers when the observatory has no hit, and then say
+   so. The atlas search is for *code*.
 
 ### Versions and countries
 

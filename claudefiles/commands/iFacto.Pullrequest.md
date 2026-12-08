@@ -249,6 +249,7 @@ If JIRA was validated:
 1. Add a comment with PR link + description (excluding Deployment and Assessment sections).
 2. When Step 6 applied (6.0): add the Step 6 attestation text as a **separate comment** with the PR link, so it stands on its own in the issue history. It carries the environment URL; keep it a working link after the ADF conversion.
 - Post each comment with `addOrEditJiraIssueComment` (`cloudId: ifacto.atlassian.net`, `issueIdOrKey: {KEY}`, `contentFormat: markdown`); the server converts it to Atlassian Document Format (ADF), so links stay links
+- **Every comment is internal, never public**: add `jsmCommentType: internalNote` to every `addOrEditJiraIssueComment` call (the PR description and the attestation). Never post a comment without it, and never use `commentVisibility` for this: on Jira Service Management a restricted comment stays customer-visible. If the comment cannot be created as internal, do not post it publicly as a fallback: report it and hand the text to the developer.
 - If the description comment fails: log the error but don't fail PR creation
 - If the **attestation comment** fails: the PR stays, but report the failure explicitly to the developer and hand over the attestation text to paste into Jira manually — never just log it
 
